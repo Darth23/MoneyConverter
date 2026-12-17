@@ -1,0 +1,72 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.model.CachedRateSummary
+import com.example.model.EngineRuntime
+import com.example.model.FxLoadResult
+import com.example.model.RecalculationResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class FxRepository(
+    context: Context,
+    private val engine: CurrencyEngine = CurrencyEngineProvider.create(context.applicationContext.filesDir),
+) {
+
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    val activeRuntime: EngineRuntime
+        get() = engine.runtime
+
+    suspend fun fetchOrReadRate(
+        base: String,
+        quote: String,
+        amountInput: String,
+        forceRefresh: Boolean,
+    ): FxLoadResult = withContext(Dispatchers.IO) {
+        saveActivePair(base, quote)
+        engine.getRateAndConvert(
+            base = base,
+            quote = quote,
+            amountInput = amountInput,
+            forceRefresh = forceRefresh,
+        )
+    }
+
+    fun recalculateWithRate(amountInput: String, rateStr: String): RecalculationResult {
+        return engine.convertWithRate(amountInput = amountInput, rateStr = rateStr)
+    }
+
+    suspend fun getCachedRatesSnapshot(): List<CachedRateSummary> = withContext(Dispatchers.IO) {
+        engine.listCachedRates()
+    }
+
+    fun getSavedPair(): Pair<String, String> {
+        val base = prefs.getString(KEY_BASE, "EUR") ?: "EUR"
+        val quote = prefs.getString(KEY_QUOTE, "USD") ?: "USD"
+        return base to quote
+    }
+
+    fun saveActivePair(base: String, quote: String) {
+        prefs.edit()
+            .putString(KEY_BASE, base.uppercase())
+            .putString(KEY_QUOTE, quote.uppercase())
+            .apply()
+    }
+
+    fun isBackgroundSyncEnabled(): Boolean = prefs.getBoolean(KEY_SYNC_ENABLED, false)
+
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SYNC_ENABLED, enabled).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "divisa_fx_prefs"
+        private const val KEY_BASE = "active_base"
+        private const val KEY_QUOTE = "active_quote"
+        private const val KEY_SYNC_ENABLED = "bg_sync_enabled"
+    }
+}

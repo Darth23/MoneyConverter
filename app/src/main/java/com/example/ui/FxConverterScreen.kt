@@ -1,0 +1,967 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cached
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.CacheStatus
+import com.example.model.CachedRateSummary
+import com.example.model.CurrencyInfo
+import com.example.model.EngineRuntime
+import com.example.model.SupportedCurrencies
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.StatusCachedContainerDark
+import com.example.ui.theme.StatusCachedContainerLight
+import com.example.ui.theme.StatusCachedContentDark
+import com.example.ui.theme.StatusCachedContentLight
+import com.example.ui.theme.StatusFreshContainerDark
+import com.example.ui.theme.StatusFreshContainerLight
+import com.example.ui.theme.StatusFreshContentDark
+import com.example.ui.theme.StatusFreshContentLight
+import com.example.ui.theme.StatusOfflineContainerDark
+import com.example.ui.theme.StatusOfflineContainerLight
+import com.example.ui.theme.StatusOfflineContentDark
+import com.example.ui.theme.StatusOfflineContentLight
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun FxConverterScreen(
+    state: FxUiState,
+    onAmountChange: (String) -> Unit,
+    onQuickAmountSelect: (String) -> Unit,
+    onBaseCurrencySelect: (String) -> Unit,
+    onQuoteCurrencySelect: (String) -> Unit,
+    onSwapCurrencies: () -> Unit,
+    onManualRefresh: () -> Unit,
+    onToggleBackgroundSync: (Boolean) -> Unit,
+    onOpenCacheModal: () -> Unit,
+    onDismissCacheModal: () -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    var swapRotationTarget by remember { mutableFloatStateOf(0f) }
+    val swapRotation by animateFloatAsState(
+        targetValue = swapRotationTarget,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "swap_rotation",
+    )
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // Header con ícono de historial/caché en lugar de botón duplicado
+                HeaderSection(
+                    engineRuntime = state.engineRuntime,
+                    onOpenCacheModal = onOpenCacheModal,
+                )
+
+                // Hero Result & Rate Card
+                ConversionResultCard(
+                    state = state,
+                    onManualRefresh = onManualRefresh,
+                )
+
+                // Error banner if offline with no cached pair
+                AnimatedVisibility(visible = state.loadError != null) {
+                    state.loadError?.let { errorMsg ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("error_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = errorMsg,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Amount + Currency Selectors Card
+                ElevatedCard(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        val baseInfo = remember(state.baseCurrency) {
+                            SupportedCurrencies.findByCode(state.baseCurrency)
+                        }
+
+                        OutlinedTextField(
+                            value = state.amountInput,
+                            onValueChange = onAmountChange,
+                            label = { Text(stringResource(R.string.label_amount)) },
+                            placeholder = { Text(stringResource(R.string.hint_amount)) },
+                            prefix = baseInfo.symbol?.let { symbol ->
+                                {
+                                    Text(
+                                        text = "$symbol ",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("amount_currency_prefix"),
+                                    )
+                                }
+                            },
+                            suffix = {
+                                Text(
+                                    text = state.baseCurrency,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("amount_currency_suffix"),
+                                )
+                            },
+                            trailingIcon = {
+                                if (state.amountInput.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onAmountChange("") },
+                                        modifier = Modifier.testTag("clear_amount_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = "Limpiar monto",
+                                        )
+                                    }
+                                }
+                            },
+                            isError = state.inputError != null,
+                            supportingText = {
+                                val msg = state.inputError
+                                    ?: "Acepta coma (1250,50) o punto decimal (1250.50)"
+                                Text(msg)
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("amount_input"),
+                        )
+
+                        // Quick amount presets
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf("1", "50", "100", "500", "1000").forEach { preset ->
+                                FilterChip(
+                                    selected = state.amountInput == preset,
+                                    onClick = { onQuickAmountSelect(preset) },
+                                    label = {
+                                        Text(
+                                            text = preset,
+                                            fontFamily = JetBrainsMonoFamily,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("quick_amount_$preset"),
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Dropdown 1: Moneda a convertir (Base)
+                        CurrencyDropdownField(
+                            label = stringResource(R.string.label_from_currency),
+                            selectedCode = state.baseCurrency,
+                            currencies = SupportedCurrencies.all,
+                            onCurrencySelected = onBaseCurrencySelect,
+                            testTagPrefix = "base_currency",
+                        )
+
+                        // Swap button centered between the two independent dropdowns
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    swapRotationTarget += 180f
+                                    onSwapCurrencies()
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("swap_currencies_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = stringResource(R.string.cd_swap_currencies),
+                                    modifier = Modifier.rotate(swapRotation),
+                                )
+                            }
+                        }
+
+                        // Dropdown 2: Moneda a obtener (Quote)
+                        CurrencyDropdownField(
+                            label = stringResource(R.string.label_to_currency),
+                            selectedCode = state.quoteCurrency,
+                            currencies = SupportedCurrencies.all,
+                            onCurrencySelected = onQuoteCurrencySelect,
+                            testTagPrefix = "quote_currency",
+                        )
+                    }
+                }
+
+                // Único botón principal de actualización manual
+                Button(
+                    onClick = onManualRefresh,
+                    enabled = !state.isRefreshing,
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("manual_refresh_button"),
+                ) {
+                    if (state.isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(stringResource(R.string.action_refreshing))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(stringResource(R.string.action_refresh))
+                    }
+                }
+
+                // Optional WorkManager periodic refresh card
+                OutlinedCard(
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.label_background_sync),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.desc_background_sync),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.backgroundSyncEnabled,
+                            onCheckedChange = onToggleBackgroundSync,
+                            modifier = Modifier.testTag("background_sync_switch"),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+
+    if (state.showCacheModal) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismissCacheModal,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("cache_history_modal"),
+        ) {
+            CacheHistorySheetContent(
+                cachedRates = state.cachedRates,
+                onClose = onDismissCacheModal,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderSection(
+    engineRuntime: EngineRuntime,
+    onOpenCacheModal: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = stringResource(R.string.subtitle_api_source),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            IconButton(
+                onClick = onOpenCacheModal,
+                modifier = Modifier.testTag("cache_history_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = stringResource(R.string.cd_cache_history),
+                )
+            }
+        }
+
+        AssistChip(
+            onClick = {},
+            enabled = false,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = {
+                val labelText = when (engineRuntime) {
+                    EngineRuntime.RUST_JNI -> stringResource(R.string.engine_rust_native)
+                    EngineRuntime.JVM_BIGDECIMAL_MIRROR -> stringResource(R.string.engine_jvm_mirror)
+                }
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            },
+            modifier = Modifier.testTag("engine_runtime_chip"),
+        )
+    }
+}
+
+@Composable
+private fun CacheHistorySheetContent(
+    cachedRates: List<CachedRateSummary>,
+    onClose: () -> Unit,
+) {
+    val isDark = isSystemInDarkTheme()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.cache_modal_title),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = stringResource(R.string.cache_modal_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        if (cachedRates.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.cache_modal_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(cachedRates, key = { it.pairKey }) { entry ->
+                    val badgeBg = if (entry.isExpired) {
+                        if (isDark) StatusOfflineContainerDark else StatusOfflineContainerLight
+                    } else {
+                        if (isDark) StatusFreshContainerDark else StatusFreshContainerLight
+                    }
+                    val badgeFg = if (entry.isExpired) {
+                        if (isDark) StatusOfflineContentDark else StatusOfflineContentLight
+                    } else {
+                        if (isDark) StatusFreshContentDark else StatusFreshContentLight
+                    }
+
+                    OutlinedCard(
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cache_entry_${entry.pairKey}"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${entry.base} → ${entry.quote}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFamily,
+                                )
+                                Surface(
+                                    color = badgeBg,
+                                    shape = CircleShape,
+                                ) {
+                                    Text(
+                                        text = formatTtlRemaining(
+                                            remainingSeconds = entry.ttlRemainingSeconds,
+                                            isExpired = entry.isExpired,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeFg,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "1 ${entry.base} = ${entry.rate} ${entry.quote}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "API: ${entry.date}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Text(
+                                text = "Guardado: ${formatTimestamp(entry.fetchedAtSeconds)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        FilledTonalButton(
+            onClick = onClose,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("cache_modal_close_button"),
+        ) {
+            Text(stringResource(R.string.cache_modal_close))
+        }
+    }
+}
+
+@Composable
+private fun ConversionResultCard(
+    state: FxUiState,
+    onManualRefresh: () -> Unit,
+) {
+    val quoteInfo = remember(state.quoteCurrency) {
+        SupportedCurrencies.findByCode(state.quoteCurrency)
+    }
+    val cardBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        )
+    )
+
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.extraLarge)
+            .testTag("result_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .background(cardBrush)
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.label_converted_result),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+
+                StatusBadge(status = state.cacheStatus, isLoading = state.isLoading)
+            }
+
+            if (state.isLoading && state.appliedRate == null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.status_loading),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            } else {
+                val formattedValue = if (quoteInfo.symbol != null) {
+                    "${quoteInfo.symbol} ${state.convertedAmount}"
+                } else {
+                    state.convertedAmount
+                }
+
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = formattedValue,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("converted_amount_text"),
+                    )
+                    Text(
+                        text = state.quoteCurrency,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .testTag("converted_currency_iso"),
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
+            )
+
+            // Rate, inverse rate & API date metadata
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                MetricRow(
+                    label = stringResource(R.string.label_applied_rate),
+                    value = state.appliedRate?.let {
+                        "1 ${state.baseCurrency} = $it ${state.quoteCurrency}"
+                    } ?: "—",
+                    testTag = "applied_rate_text",
+                )
+                MetricRow(
+                    label = stringResource(R.string.label_inverse_rate),
+                    value = state.inverseRate?.let {
+                        "1 ${state.quoteCurrency} = $it ${state.baseCurrency}"
+                    } ?: "—",
+                    testTag = "inverse_rate_text",
+                )
+                MetricRow(
+                    label = stringResource(R.string.label_reference_date),
+                    value = state.referenceDate ?: "—",
+                    testTag = "reference_date_text",
+                )
+                MetricRow(
+                    label = stringResource(R.string.label_last_sync),
+                    value = state.fetchedAtSeconds?.let(::formatTimestamp) ?: "—",
+                    testTag = "last_sync_text",
+                )
+            }
+
+            if (state.cacheStatus == CacheStatus.OFFLINE_STALE) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                    shape = MaterialTheme.shapes.small,
+                    onClick = onManualRefresh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Modo sin conexión: mostrando la última tasa guardada (fecha API: ${state.referenceDate ?: "N/D"}). Toca para reintentar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricRow(
+    label: String,
+    value: String,
+    testTag: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.testTag(testTag),
+        )
+    }
+}
+
+@Composable
+private fun StatusBadge(status: CacheStatus?, isLoading: Boolean) {
+    val isDark = isSystemInDarkTheme()
+    val (label, icon, bg, fg) = when {
+        isLoading && status == null -> Quad(
+            "Cargando",
+            Icons.Rounded.Cached,
+            MaterialTheme.colorScheme.surface,
+            MaterialTheme.colorScheme.onSurface,
+        )
+
+        status == CacheStatus.UPDATED -> Quad(
+            stringResource(R.string.status_updated),
+            Icons.Rounded.CheckCircle,
+            if (isDark) StatusFreshContainerDark else StatusFreshContainerLight,
+            if (isDark) StatusFreshContentDark else StatusFreshContentLight,
+        )
+
+        status == CacheStatus.CACHED -> Quad(
+            stringResource(R.string.status_cached),
+            Icons.Rounded.Cached,
+            if (isDark) StatusCachedContainerDark else StatusCachedContainerLight,
+            if (isDark) StatusCachedContentDark else StatusCachedContentLight,
+        )
+
+        status == CacheStatus.OFFLINE_STALE -> Quad(
+            stringResource(R.string.status_offline_stale),
+            Icons.Rounded.CloudOff,
+            if (isDark) StatusOfflineContainerDark else StatusOfflineContainerLight,
+            if (isDark) StatusOfflineContentDark else StatusOfflineContentLight,
+        )
+
+        else -> Quad(
+            stringResource(R.string.label_cache_ttl),
+            Icons.Rounded.Cached,
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    Surface(
+        color = bg,
+        shape = CircleShape,
+        modifier = Modifier.testTag("cache_status_badge"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CurrencyDropdownField(
+    label: String,
+    selectedCode: String,
+    currencies: List<CurrencyInfo>,
+    onCurrencySelected: (String) -> Unit,
+    testTagPrefix: String,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedInfo = remember(selectedCode) { SupportedCurrencies.findByCode(selectedCode) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        OutlinedTextField(
+            value = "${selectedInfo.flag}  ${selectedInfo.code} — ${selectedInfo.nameEs}",
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .testTag("${testTagPrefix}_dropdown"),
+        )
+
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            currencies.forEach { currency ->
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(text = currency.flag)
+                            Text(
+                                text = currency.code,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = currency.nameEs,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onCurrencySelected(currency.code)
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                    modifier = Modifier.testTag("${testTagPrefix}_option_${currency.code}"),
+                )
+            }
+        }
+    }
+}
+
+private data class Quad(
+    val label: String,
+    val icon: ImageVector,
+    val bg: Color,
+    val fg: Color,
+)
+
+private fun formatTimestamp(epochSeconds: Long): String {
+    val formatter = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+    return formatter.format(Date(epochSeconds * 1000L))
+}
+
+private fun formatTtlRemaining(remainingSeconds: Long, isExpired: Boolean): String {
+    if (isExpired || remainingSeconds <= 0L) return "TTL vencido"
+    val mins = remainingSeconds / 60L
+    val secs = remainingSeconds % 60L
+    return if (mins > 0L) {
+        "Vence en ${mins}m ${secs}s"
+    } else {
+        "Vence en ${secs}s"
+    }
+}

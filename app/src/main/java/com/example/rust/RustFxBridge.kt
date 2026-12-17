@@ -1,0 +1,150 @@
+package com.example.rust
+
+import com.example.data.CurrencyEngine
+import com.example.model.CacheStatus
+import com.example.model.CachedRateSummary
+import com.example.model.EngineRuntime
+import com.example.model.FxConversionResult
+import com.example.model.FxLoadResult
+import com.example.model.RecalculationResult
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Implementación de [CurrencyEngine] respaldada directamente por la biblioteca nativa
+ * en Rust (`libfx_core.so`) mediante JNI.
+ */
+class RustFxBridge(cacheDir: File) : CurrencyEngine {
+
+    private val cacheDirPath: String = cacheDir.absolutePath
+
+    override val runtime: EngineRuntime = EngineRuntime.RUST_JNI
+
+    override fun getRateAndConvert(
+        base: String,
+        quote: String,
+        amountInput: String,
+        forceRefresh: Boolean,
+        nowSecs: Long,
+    ): FxLoadResult {
+        val rawJson = nativeGetRateAndConvert(
+            cacheDir = cacheDirPath,
+            base = base,
+            quote = quote,
+            amountInput = amountInput,
+            forceRefresh = forceRefresh,
+            nowSecs = nowSecs,
+        )
+        return parseRustRateResponse(rawJson)
+    }
+
+    override fun convertWithRate(amountInput: String, rateStr: String): RecalculationResult {
+        val rawJson = nativeConvertWithRate(amountInput, rateStr)
+        return runCatching {
+            val obj = JSONObject(rawJson)
+            RecalculationResult(
+                ok = obj.optBoolean("ok", false),
+                normalizedAmount = obj.optString("normalizedAmount", "0"),
+                convertedAmount = obj.optString("convertedAmount", "0.00"),
+                errorMessage = obj.optString("errorMessage").takeIf { it.isNotBlank() },
+            )
+        }.getOrElse {
+            RecalculationResult(
+                ok = false,
+                normalizedAmount = "0",
+                convertedAmount = "0.00",
+                errorMessage = "Error procesando respuesta decimal de Rust",
+            )
+        }
+    }
+
+    override fun listCachedRates(nowSecs: Long): List<CachedRateSummary> {
+        val rawJson = nativeListCachedRates(cacheDirPath, nowSecs)
+        return runCatching {
+            val array = JSONArray(rawJson)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    add(
+                        CachedRateSummary(
+                            pairKey = obj.getString("pairKey"),
+                            base = obj.getString("base"),
+                            quote = obj.getString("quote"),
+                            rate = obj.getString("rate"),
+                            date = obj.getString("date"),
+                            fetchedAtSeconds = obj.getLong("fetchedAt"),
+                            ttlRemainingSeconds = obj.getLong("ttlRemainingSeconds"),
+                            isExpired = obj.getBoolean("isExpired"),
+                        )
+                    )
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    private fun parseRustRateResponse(rawJson: String): FxLoadResult = runCatching {
+        val obj = JSONObject(rawJson)
+        if (!obj.optBoolean("ok", false)) {
+            return@runCatching FxLoadResult.Error(
+                code = obj.optString("errorCode", "RUST_ERROR"),
+                message = obj.optString("errorMessage", "Error desconocido en núcleo Rust"),
+            )
+        }
+
+        val status = when (obj.optString("status")) {
+            "UPDATED" -> CacheStatus.UPDATED
+            "CACHED" -> CacheStatus.CACHED
+            else -> CacheStatus.OFFLINE_STALE
+        }
+
+        FxLoadResult.Success(
+            FxConversionResult(
+                base = obj.getString("base"),
+                quote = obj.getString("quote"),
+                rate = obj.getString("rate"),
+                inverseRate = obj.getString("inverseRate"),
+                normalizedAmount = obj.getString("normalizedAmount"),
+                convertedAmount = obj.getString("convertedAmount"),
+                referenceDate = obj.getString("date"),
+                fetchedAtSeconds = obj.getLong("fetchedAt"),
+                status = status,
+                engineRuntime = EngineRuntime.RUST_JNI,
+                warning = obj.optString("warning").takeIf { it.isNotBlank() },
+            )
+        )
+    }.getOrElse { err ->
+        FxLoadResult.Error("JNI_PARSE", err.message ?: "Error al decodificar JSON de Rust")
+    }
+
+    companion object {
+        val isNativeLibraryLoaded: Boolean = try {
+            System.loadLibrary("fx_core")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+
+        @JvmStatic
+        external fun nativeGetRateAndConvert(
+            cacheDir: String,
+            base: String,
+            quote: String,
+            amountInput: String,
+            forceRefresh: Boolean,
+            nowSecs: Long,
+        ): String
+
+        @JvmStatic
+        external fun nativeConvertWithRate(
+            amountInput: String,
+            rateStr: String,
+        ): String
+
+        @JvmStatic
+        external fun nativeListCachedRates(
+            cacheDir: String,
+            nowSecs: Long,
+        ): String
+    }
+}

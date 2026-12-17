@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">DivisaFX</string>
+    <string name="subtitle_api_source">Frankfurter v2 • Precisión decimal</string>
+    <string name="label_amount">Monto a convertir</string>
+    <string name="hint_amount">Ej. 1250,50 o 1250.50</string>
+    <string name="label_from_currency">Moneda a convertir</string>
+    <string name="label_to_currency">Moneda a obtener</string>
+    <string name="cd_swap_currencies">Intercambiar divisas</string>
+    <string name="cd_cache_history">Ver tasas en caché y TTL</string>
+    <string name="action_refresh">Actualizar</string>
+    <string name="action_refreshing">Actualizando…</string>
+    <string name="label_converted_result">Resultado convertido</string>
+    <string name="label_applied_rate">Tasa aplicada</string>
+    <string name="label_reference_date">Fecha de referencia (API)</string>
+    <string name="label_last_sync">Última sincronización</string>
+    <string name="label_cache_ttl">Caché local • TTL 1 hora</string>
+    <string name="status_updated">Actualizado</string>
+    <string name="status_cached">En caché</string>
+    <string name="status_offline_stale">Sin conexión (dato guardado)</string>
+    <string name="status_loading">Consultando Frankfurter v2…</string>
+    <string name="error_invalid_amount">Ingresa un monto numérico válido mayor o igual a cero.</string>
+    <string name="error_no_cache_offline">Sin conexión y sin tasa guardada para este par.</string>
+    <string name="label_background_sync">Sincronización periódica (1 h)</string>
+    <string name="desc_background_sync">Refresca el par activo cada hora cuando hay conexión</string>
+    <string name="label_inverse_rate">Tasa inversa</string>
+    <string name="label_quick_amounts">Montos rápidos</string>
+    <string name="engine_rust_native">Motor Rust (libfx_core.so • rustls)</string>
+    <string name="engine_jvm_mirror">Motor JVM (respaldo BigDecimal)</string>
+    <string name="cache_modal_title">Tasas en caché local</string>
+    <string name="cache_modal_subtitle">TTL de 1 hora (3600 s) por par base_quote</string>
+    <string name="cache_modal_empty">Todavía no hay tasas guardadas en caché.</string>
+    <string name="cache_modal_close">Cerrar</string>
+</resources>

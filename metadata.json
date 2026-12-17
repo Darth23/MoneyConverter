@@ -1,0 +1,8 @@
+{
+  "name": "DivisaFX",
+  "description": "Conversor de divisas para Android con núcleo en Rust (Frankfurter v2, rustls, rust_decimal, caché TTL 1h), puente JNI y UI en Jetpack Compose Material 3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

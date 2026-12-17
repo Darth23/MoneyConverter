@@ -1,0 +1,23 @@
+[package]
+name = "fx_core"
+version = "0.1.0"
+edition = "2021"
+description = "Core FX network, persistent cache (1h TTL), and exact decimal conversion engine for Android"
+
+[lib]
+name = "fx_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+rust_decimal = { version = "1.36", features = ["serde-with-str"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["arbitrary_precision"] }
+thiserror = "2.0"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
