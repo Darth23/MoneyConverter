@@ -2,6 +2,8 @@ package com.example
 
 import com.example.data.CurrencyEngine
 import com.example.data.FrankfurterFetcher
+import com.example.data.FxHttpException
+import com.example.data.FxParseException
 import com.example.data.JvmMirrorFxEngine
 import com.example.data.OkHttpFrankfurterV2Fetcher
 import com.example.data.RawRateResponse
@@ -14,8 +16,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class FxEngineTest {
 
@@ -25,9 +30,13 @@ class FxEngineTest {
         assertEquals(BigDecimal("1250.50"), JvmMirrorFxEngine.parseDecimalAmount("1250.50"))
         assertEquals(BigDecimal("1250.75"), JvmMirrorFxEngine.parseDecimalAmount("1.250,75"))
         assertEquals(BigDecimal("1250.75"), JvmMirrorFxEngine.parseDecimalAmount("1,250.75"))
+        assertEquals(BigDecimal("1000000"), JvmMirrorFxEngine.parseDecimalAmount("1.000.000"))
+        assertEquals(BigDecimal("1000000"), JvmMirrorFxEngine.parseDecimalAmount("1,000,000"))
+        assertEquals(BigDecimal("1250.50"), JvmMirrorFxEngine.parseDecimalAmount("1\u00A0250,50"))
         assertEquals(BigDecimal.ZERO, JvmMirrorFxEngine.parseDecimalAmount(""))
         assertNull(JvmMirrorFxEngine.parseDecimalAmount("-5"))
         assertNull(JvmMirrorFxEngine.parseDecimalAmount("12abc"))
+        assertNull(JvmMirrorFxEngine.parseDecimalAmount("1.23.4"))
     }
 
     @Test
@@ -49,6 +58,32 @@ class FxEngineTest {
         assertEquals("EUR", parsed.base)
         assertEquals("USD", parsed.quote)
         assertEquals(BigDecimal("1.0503123"), parsed.rate)
+    }
+
+    @Test
+    fun preservesUnroundedRawRateForExactRecalculation() {
+        val tempDir = Files.createTempDirectory("fx_raw_rate_test").toFile()
+        val fetcher = FrankfurterFetcher { base, quote ->
+            Result.success(
+                RawRateResponse(
+                    date = "2026-12-15",
+                    base = base,
+                    quote = quote,
+                    rate = BigDecimal("1.0503129"),
+                )
+            )
+        }
+        val engine = JvmMirrorFxEngine(tempDir, fetcher)
+        val res = engine.getRateAndConvert("EUR", "USD", "1000000", forceRefresh = false, nowSecs = 10_000L)
+        res as FxLoadResult.Success
+        assertEquals("1.050313", res.data.rate)
+        assertEquals("1.0503129", res.data.rawRate)
+        assertEquals("1050312.90", res.data.convertedAmount)
+
+        val recalc = engine.convertWithRate("1000000", res.data.rawRate)
+        assertTrue(recalc.ok)
+        assertEquals("1050312.90", recalc.convertedAmount)
+        tempDir.deleteRecursively()
     }
 
     @Test
@@ -76,26 +111,22 @@ class FxEngineTest {
         assertEquals("105.53", first.data.convertedAmount)
         assertEquals(1, networkCalls)
 
-        // 30 minutos después -> debe usar caché sin llamada de red
         val cached = engine.getRateAndConvert("EUR", "USD", "200", forceRefresh = false, nowSecs = 11_800L)
         cached as FxLoadResult.Success
         assertEquals(CacheStatus.CACHED, cached.data.status)
         assertEquals("210.00", cached.data.convertedAmount)
         assertEquals(1, networkCalls)
 
-        // Inspección de caché para el modal: quedan 1800 s de 3600 s
         val entries = engine.listCachedRates(nowSecs = 11_800L)
         assertEquals(1, entries.size)
         assertEquals("EUR_USD", entries[0].pairKey)
         assertEquals(1800L, entries[0].ttlRemainingSeconds)
         assertFalse(entries[0].isExpired)
 
-        // Después de 1 hora -> expirado en listado
         val expiredEntries = engine.listCachedRates(nowSecs = 13_600L)
         assertEquals(0L, expiredEntries[0].ttlRemainingSeconds)
         assertTrue(expiredEntries[0].isExpired)
 
-        // Actualización manual -> ignora TTL
         val forced = engine.getRateAndConvert("EUR", "USD", "200", forceRefresh = true, nowSecs = 11_850L)
         forced as FxLoadResult.Success
         assertEquals(CacheStatus.UPDATED, forced.data.status)
@@ -105,11 +136,12 @@ class FxEngineTest {
     }
 
     @Test
-    fun fallsBackToStaleCacheWhenOffline() {
+    fun fallsBackToStaleCacheOnlyForNetworkOrTransientErrors() {
         val tempDir = Files.createTempDirectory("fx_offline_test").toFile()
-        var isOnline = true
+        var failure: Throwable? = null
         val fetcher = FrankfurterFetcher { base, quote ->
-            if (isOnline) {
+            val err = failure
+            if (err == null) {
                 Result.success(
                     RawRateResponse(
                         date = "2026-12-15",
@@ -119,7 +151,7 @@ class FxEngineTest {
                     )
                 )
             } else {
-                Result.failure(RuntimeException("Sin conexión a Internet"))
+                Result.failure(err)
             }
         }
 
@@ -127,7 +159,7 @@ class FxEngineTest {
         val initial = engine.getRateAndConvert("USD", "MXN", "10", forceRefresh = false, nowSecs = 1_000L)
         assertTrue(initial is FxLoadResult.Success)
 
-        isOnline = false
+        failure = IOException("Sin conexión a Internet")
         val stale = engine.getRateAndConvert("USD", "MXN", "10", forceRefresh = false, nowSecs = 20_000L)
         assertTrue(stale is FxLoadResult.Success)
         stale as FxLoadResult.Success
@@ -136,6 +168,48 @@ class FxEngineTest {
         assertEquals("205.00", stale.data.convertedAmount)
         assertNotNull(stale.data.warning)
 
+        failure = FxHttpException(404)
+        val notFound = engine.getRateAndConvert("USD", "MXN", "10", forceRefresh = false, nowSecs = 20_000L)
+        assertTrue(notFound is FxLoadResult.Error)
+        assertEquals("HTTP_STATUS", (notFound as FxLoadResult.Error).code)
+
+        failure = FxParseException("JSON corrupto")
+        val parseErr = engine.getRateAndConvert("USD", "MXN", "10", forceRefresh = false, nowSecs = 20_000L)
+        assertTrue(parseErr is FxLoadResult.Error)
+        assertEquals("PARSE_ERROR", (parseErr as FxLoadResult.Error).code)
+
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun writesCacheConcurrentlyWithoutLostUpdates() {
+        val tempDir = Files.createTempDirectory("fx_concurrency_test").toFile()
+        val quotes = listOf("USD", "GBP", "JPY", "MXN", "CAD", "CHF")
+        val executor = Executors.newFixedThreadPool(6)
+        val fetcher = FrankfurterFetcher { base, quote ->
+            Thread.sleep(10)
+            Result.success(
+                RawRateResponse(
+                    date = "2026-12-15",
+                    base = base,
+                    quote = quote,
+                    rate = BigDecimal("1.25"),
+                )
+            )
+        }
+
+        val futures = quotes.map { q ->
+            executor.submit {
+                val engine = JvmMirrorFxEngine(tempDir, fetcher)
+                val res = engine.getRateAndConvert("EUR", q, "10", forceRefresh = true, nowSecs = 5_000L)
+                assertTrue(res is FxLoadResult.Success)
+            }
+        }
+        futures.forEach { it.get(10, TimeUnit.SECONDS) }
+        executor.shutdown()
+
+        val reader = JvmMirrorFxEngine(tempDir, fetcher)
+        assertEquals(quotes.size, reader.listCachedRates(nowSecs = 5_010L).size)
         tempDir.deleteRecursively()
     }
 }

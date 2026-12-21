@@ -1,14 +1,19 @@
 use std::str::FromStr;
 
-use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::{Decimal, RoundingStrategy};
 
 use crate::error::FxError;
 
-/// Normaliza entradas con coma o punto decimal (ej. "1250,50", "1.250,50", "1,250.50", "1250.50")
-/// y las convierte a `rust_decimal::Decimal` sin pasar jamás por f32/f64.
+/// Normaliza entradas con coma o punto decimal (ej. "1250,50", "1.250,50", "1,250.50",
+/// "1.000.000", "1,000,000", "1 250,50") y las convierte a `rust_decimal::Decimal`
+/// sin pasar jamás por f32/f64.
 pub fn parse_amount(raw: &str) -> Result<Decimal, FxError> {
-    let trimmed = raw.trim().replace(' ', "");
+    let trimmed: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\u{00A0}' | '\u{202F}'))
+        .collect();
+
     if trimmed.is_empty() {
         return Ok(Decimal::ZERO);
     }
@@ -32,6 +37,24 @@ pub fn parse_amount(raw: &str) -> Result<Decimal, FxError> {
     Ok(decimal)
 }
 
+fn is_valid_thousands_grouping(input: &str, sep: char) -> bool {
+    let mut parts = input.split(sep);
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if first.is_empty() || first.len() > 3 || !first.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let mut count = 0usize;
+    for part in parts {
+        count += 1;
+        if part.len() != 3 || !part.chars().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    count >= 2
+}
+
 fn normalize_decimal_string(input: &str) -> Result<String, FxError> {
     let has_dot = input.contains('.');
     let has_comma = input.contains(',');
@@ -40,19 +63,29 @@ fn normalize_decimal_string(input: &str) -> Result<String, FxError> {
         (false, false) => input.to_string(),
         (true, false) => {
             if input.matches('.').count() > 1 {
-                return Err(FxError::InvalidAmount(
-                    "Múltiples puntos decimales detectados".to_string(),
-                ));
+                if is_valid_thousands_grouping(input, '.') {
+                    input.replace('.', "")
+                } else {
+                    return Err(FxError::InvalidAmount(
+                        "Múltiples puntos decimales detectados".to_string(),
+                    ));
+                }
+            } else {
+                input.to_string()
             }
-            input.to_string()
         }
         (false, true) => {
             if input.matches(',').count() > 1 {
-                return Err(FxError::InvalidAmount(
-                    "Múltiples comas decimales detectadas".to_string(),
-                ));
+                if is_valid_thousands_grouping(input, ',') {
+                    input.replace(',', "")
+                } else {
+                    return Err(FxError::InvalidAmount(
+                        "Múltiples comas decimales detectadas".to_string(),
+                    ));
+                }
+            } else {
+                input.replace(',', ".")
             }
-            input.replace(',', ".")
         }
         (true, true) => {
             // El último separador presente actúa como separador decimal y el otro como miles
@@ -88,13 +121,12 @@ fn normalize_decimal_string(input: &str) -> Result<String, FxError> {
     Ok(normalized)
 }
 
-/// Multiplica `amount * rate` usando aritmética decimal exacta con verificación de overflow.
+/// Multiplica `amount * rate` usando aritmética decimal exacta con verificación de overflow,
+/// sin redondeo intermedio para evitar doble redondeo al formatear a 2 decimales.
 pub fn convert_amount(amount: Decimal, rate: Decimal) -> Result<Decimal, FxError> {
-    let product = amount
+    amount
         .checked_mul(rate)
-        .ok_or_else(|| FxError::InvalidAmount("Desbordamiento aritmético al convertir".to_string()))?;
-
-    Ok(product.round_dp_with_strategy(4, RoundingStrategy::MidpointAwayFromZero))
+        .ok_or_else(|| FxError::InvalidAmount("Desbordamiento aritmético al convertir".to_string()))
 }
 
 /// Calcula la tasa inversa `1 / rate` con precisión decimal exacta.
@@ -108,16 +140,17 @@ pub fn inverse_rate(rate: Decimal) -> Result<Decimal, FxError> {
     Ok(inv.round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero))
 }
 
-/// Formatea un Decimal eliminando ceros innecesarios a la derecha, manteniendo mínimo 2 decimales para montos.
+/// Formatea un Decimal realizando un único redondeo a 2 decimales (MidpointAwayFromZero).
 pub fn format_money(value: Decimal) -> String {
     let rounded = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
     format!("{rounded:.2}")
 }
 
 pub fn format_rate(value: Decimal) -> String {
-    let normalized = value.round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero).normalize();
-    let _ = normalized.to_string().len(); // Garantizar representación limpia
-    normalized.to_string()
+    value
+        .round_dp_with_strategy(6, RoundingStrategy::MidpointAwayFromZero)
+        .normalize()
+        .to_string()
 }
 
 pub fn validate_currency_code(code: &str) -> Result<String, FxError> {
@@ -126,11 +159,6 @@ pub fn validate_currency_code(code: &str) -> Result<String, FxError> {
         return Err(FxError::InvalidCurrency(code.to_string()));
     }
     Ok(upper)
-}
-
-#[allow(dead_code)]
-fn _ensure_no_float_needed(d: Decimal) -> Option<u64> {
-    d.trunc().to_u64()
 }
 
 #[cfg(test)]
@@ -143,17 +171,29 @@ mod tests {
         assert_eq!(parse_amount("1250.50").unwrap().to_string(), "1250.50");
         assert_eq!(parse_amount("1.250,75").unwrap().to_string(), "1250.75");
         assert_eq!(parse_amount("1,250.75").unwrap().to_string(), "1250.75");
+        assert_eq!(parse_amount("1.000.000").unwrap().to_string(), "1000000");
+        assert_eq!(parse_amount("1,000,000").unwrap().to_string(), "1000000");
+        assert_eq!(parse_amount("1\u{00A0}250,50").unwrap().to_string(), "1250.50");
         assert_eq!(parse_amount("").unwrap(), Decimal::ZERO);
         assert!(parse_amount("-10").is_err());
         assert!(parse_amount("12abc").is_err());
+        assert!(parse_amount("1.23.4").is_err());
     }
 
     #[test]
-    fn converts_with_exact_decimal_math() {
+    fn converts_without_double_rounding() {
         let amount = parse_amount("0,1").unwrap();
         let rate = Decimal::from_str("0.2").unwrap();
         let result = convert_amount(amount, rate).unwrap();
-        assert_eq!(result.to_string(), "0.0200");
+        assert_eq!(result.to_string(), "0.02");
         assert_eq!(format_money(result), "0.02");
+
+        // Caso borde de doble redondeo: 1.00495 debe redondear una sola vez a 1.00 (no 1.0050 -> 1.01)
+        let exact = convert_amount(
+            Decimal::from_str("1").unwrap(),
+            Decimal::from_str("1.00495").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(format_money(exact), "1.00");
     }
 }

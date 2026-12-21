@@ -28,19 +28,32 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
         forceRefresh: Boolean,
         nowSecs: Long,
     ): FxLoadResult {
-        val rawJson = nativeGetRateAndConvert(
-            cacheDir = cacheDirPath,
-            base = base,
-            quote = quote,
-            amountInput = amountInput,
-            forceRefresh = forceRefresh,
-            nowSecs = nowSecs,
-        )
+        val rawJson = runCatching {
+            nativeGetRateAndConvert(
+                cacheDir = cacheDirPath,
+                base = base,
+                quote = quote,
+                amountInput = amountInput,
+                forceRefresh = forceRefresh,
+                nowSecs = nowSecs,
+            )
+        }.getOrElse { err ->
+            return FxLoadResult.Error("JNI_CALL", err.message ?: "Error al invocar núcleo Rust")
+        } ?: return FxLoadResult.Error("JNI_NULL", "El núcleo Rust devolvió una respuesta nula")
+
         return parseRustRateResponse(rawJson)
     }
 
     override fun convertWithRate(amountInput: String, rateStr: String): RecalculationResult {
-        val rawJson = nativeConvertWithRate(amountInput, rateStr)
+        val rawJson = runCatching {
+            nativeConvertWithRate(amountInput, rateStr)
+        }.getOrNull() ?: return RecalculationResult(
+            ok = false,
+            normalizedAmount = "0",
+            convertedAmount = "0.00",
+            errorMessage = "Error procesando respuesta decimal de Rust",
+        )
+
         return runCatching {
             val obj = JSONObject(rawJson)
             RecalculationResult(
@@ -60,7 +73,10 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
     }
 
     override fun listCachedRates(nowSecs: Long): List<CachedRateSummary> {
-        val rawJson = nativeListCachedRates(cacheDirPath, nowSecs)
+        val rawJson = runCatching {
+            nativeListCachedRates(cacheDirPath, nowSecs)
+        }.getOrNull() ?: return emptyList()
+
         return runCatching {
             val array = JSONArray(rawJson)
             buildList {
@@ -98,11 +114,15 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
             else -> CacheStatus.OFFLINE_STALE
         }
 
+        val formattedRate = obj.getString("rate")
+        val rawRate = obj.optString("rawRate").ifBlank { formattedRate }
+
         FxLoadResult.Success(
             FxConversionResult(
                 base = obj.getString("base"),
                 quote = obj.getString("quote"),
-                rate = obj.getString("rate"),
+                rate = formattedRate,
+                rawRate = rawRate,
                 inverseRate = obj.getString("inverseRate"),
                 normalizedAmount = obj.getString("normalizedAmount"),
                 convertedAmount = obj.getString("convertedAmount"),
@@ -123,6 +143,8 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
             true
         } catch (_: UnsatisfiedLinkError) {
             false
+        } catch (_: SecurityException) {
+            false
         }
 
         @JvmStatic
@@ -133,18 +155,18 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
             amountInput: String,
             forceRefresh: Boolean,
             nowSecs: Long,
-        ): String
+        ): String?
 
         @JvmStatic
         external fun nativeConvertWithRate(
             amountInput: String,
             rateStr: String,
-        ): String
+        ): String?
 
         @JvmStatic
         external fun nativeListCachedRates(
             cacheDir: String,
             nowSecs: Long,
-        ): String
+        ): String?
     }
 }

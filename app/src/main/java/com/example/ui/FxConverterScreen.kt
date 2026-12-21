@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -139,8 +138,7 @@ fun FxConverterScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding(),
+                .padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
@@ -267,7 +265,7 @@ fun FxConverterScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            listOf("1", "50", "100", "500", "1000").forEach { preset ->
+                            QUICK_AMOUNTS.forEach { preset ->
                                 FilterChip(
                                     selected = state.amountInput == preset,
                                     onClick = { onQuickAmountSelect(preset) },
@@ -647,12 +645,16 @@ private fun ConversionResultCard(
     val quoteInfo = remember(state.quoteCurrency) {
         SupportedCurrencies.findByCode(state.quoteCurrency)
     }
-    val cardBrush = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
+    val cardBrush = remember(primaryContainer, secondaryContainer) {
+        Brush.linearGradient(
+            colors = listOf(
+                primaryContainer.copy(alpha = 0.72f),
+                secondaryContainer.copy(alpha = 0.55f),
+            )
         )
-    )
+    }
 
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -770,12 +772,25 @@ private fun ConversionResultCard(
                     onClick = onManualRefresh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = "Modo sin conexión: mostrando la última tasa guardada (fecha API: ${state.referenceDate ?: "N/D"}). Toca para reintentar.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Modo sin conexión: mostrando la última tasa guardada (fecha API: ${state.referenceDate ?: "N/D"}). Toca para reintentar.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        state.warningMessage?.let { warning ->
+                            Text(
+                                text = warning,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -950,8 +965,14 @@ private data class Quad(
     val fg: Color,
 )
 
+private val QUICK_AMOUNTS = listOf("1", "50", "100", "500", "1000")
+
+private val timestampFormatter: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+}
+
 private fun formatTimestamp(epochSeconds: Long): String {
-    val formatter = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+    val formatter = timestampFormatter.get() ?: SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
     return formatter.format(Date(epochSeconds * 1000L))
 }
 

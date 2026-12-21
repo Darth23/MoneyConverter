@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -12,6 +15,20 @@ use crate::error::FxError;
 /// TTL estricto de 1 hora (3600 segundos) para respetar la política de uso justo.
 pub const CACHE_TTL_SECONDS: u64 = 3600;
 const CACHE_FILENAME: &str = "fx_rates_cache.json";
+
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone)]
+struct MemoryCacheSnapshot {
+    modified: Option<SystemTime>,
+    len: u64,
+    entries: HashMap<String, CachedRateEntry>,
+}
+
+fn cache_mutex() -> &'static Mutex<HashMap<PathBuf, MemoryCacheSnapshot>> {
+    static CACHE_STATE: OnceLock<Mutex<HashMap<PathBuf, MemoryCacheSnapshot>>> = OnceLock::new();
+    CACHE_STATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -35,6 +52,92 @@ pub struct RateOutcome {
     pub entry: CachedRateEntry,
     pub status: CacheStatus,
     pub warning: Option<String>,
+}
+
+fn is_offline_or_transient_error(err: &FxError) -> bool {
+    match err {
+        FxError::Network(_) => true,
+        FxError::HttpStatus(code) => *code == 429 || *code >= 500,
+        _ => false,
+    }
+}
+
+fn read_cache_map_locked(
+    cache_path: &Path,
+    mem_caches: &mut HashMap<PathBuf, MemoryCacheSnapshot>,
+) -> HashMap<String, CachedRateEntry> {
+    let Ok(metadata) = fs::metadata(cache_path) else {
+        mem_caches.remove(cache_path);
+        return HashMap::new();
+    };
+
+    let modified = metadata.modified().ok();
+    let len = metadata.len();
+
+    if let Some(snapshot) = mem_caches.get(cache_path) {
+        if snapshot.modified == modified && snapshot.len == len {
+            return snapshot.entries.clone();
+        }
+    }
+
+    let entries = fs::read_to_string(cache_path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<HashMap<String, CachedRateEntry>>(&content).ok())
+        .unwrap_or_default();
+
+    mem_caches.insert(
+        cache_path.to_path_buf(),
+        MemoryCacheSnapshot {
+            modified,
+            len,
+            entries: entries.clone(),
+        },
+    );
+
+    entries
+}
+
+fn write_cache_map_locked(
+    cache_path: &Path,
+    map: &HashMap<String, CachedRateEntry>,
+    mem_caches: &mut HashMap<PathBuf, MemoryCacheSnapshot>,
+) -> Result<(), FxError> {
+    if let Some(parent) = cache_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| FxError::Storage(format!("No se pudo crear directorio de caché: {e}")))?;
+    }
+
+    let serialized = serde_json::to_string(map)
+        .map_err(|e| FxError::Parse(format!("Error serializando caché: {e}")))?;
+
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!("{CACHE_FILENAME}.{}.{seq}.tmp", std::process::id());
+    let tmp_path = cache_path.with_file_name(tmp_name);
+
+    if let Err(e) = fs::write(&tmp_path, serialized.as_bytes()) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(FxError::Storage(format!("Error escribiendo caché temporal: {e}")));
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, cache_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(FxError::Storage(format!("Error actualizando archivo de caché: {e}")));
+    }
+
+    let (modified, len) = fs::metadata(cache_path)
+        .map(|m| (m.modified().ok(), m.len()))
+        .unwrap_or((None, serialized.len() as u64));
+
+    mem_caches.insert(
+        cache_path.to_path_buf(),
+        MemoryCacheSnapshot {
+            modified,
+            len,
+            entries: map.clone(),
+        },
+    );
+
+    Ok(())
 }
 
 pub struct RateRepository<'a, F>
@@ -81,21 +184,27 @@ where
         }
 
         let pair_key = format!("{base_code}_{quote_code}");
-        let mut cache_map = self.load_cache_map().unwrap_or_default();
 
-        if !force_refresh {
-            if let Some(existing) = cache_map.get(&pair_key) {
-                let age = now_secs.saturating_sub(existing.fetched_at);
-                if age < CACHE_TTL_SECONDS {
-                    return Ok(RateOutcome {
-                        entry: existing.clone(),
-                        status: CacheStatus::Cached,
-                        warning: None,
-                    });
+        let stale_candidate = {
+            let mut guard = cache_mutex().lock().unwrap_or_else(|e| e.into_inner());
+            let cache_map = read_cache_map_locked(&self.cache_path, &mut guard);
+            let existing = cache_map.get(&pair_key).cloned();
+            if !force_refresh {
+                if let Some(ref entry) = existing {
+                    let age = now_secs.saturating_sub(entry.fetched_at);
+                    if age < CACHE_TTL_SECONDS {
+                        return Ok(RateOutcome {
+                            entry: entry.clone(),
+                            status: CacheStatus::Cached,
+                            warning: None,
+                        });
+                    }
                 }
             }
-        }
+            existing
+        };
 
+        // La petición HTTP ocurre fuera del Mutex para no bloquear lecturas ni otros pares.
         match (self.fetcher)(&base_code, &quote_code) {
             Ok(fresh) => {
                 let entry = CachedRateEntry {
@@ -105,53 +214,32 @@ where
                     date: fresh.date,
                     fetched_at: now_secs,
                 };
+                let mut guard = cache_mutex().lock().unwrap_or_else(|e| e.into_inner());
+                let mut cache_map = read_cache_map_locked(&self.cache_path, &mut guard);
                 cache_map.insert(pair_key, entry.clone());
-                self.save_cache_map(&cache_map)?;
+                write_cache_map_locked(&self.cache_path, &cache_map, &mut guard)?;
                 Ok(RateOutcome {
                     entry,
                     status: CacheStatus::Updated,
                     warning: None,
                 })
             }
-            Err(net_err) => {
-                // Fallback sin conexión: usar la última tasa cacheada aunque esté vencida (> 1h)
-                if let Some(stale) = cache_map.get(&pair_key) {
-                    Ok(RateOutcome {
-                        entry: stale.clone(),
-                        status: CacheStatus::OfflineStale,
-                        warning: Some(net_err.to_string()),
-                    })
+            Err(err) => {
+                if is_offline_or_transient_error(&err) {
+                    if let Some(stale) = stale_candidate {
+                        Ok(RateOutcome {
+                            entry: stale,
+                            status: CacheStatus::OfflineStale,
+                            warning: Some(err.to_string()),
+                        })
+                    } else {
+                        Err(FxError::NoOfflineCache(pair_key))
+                    }
                 } else {
-                    Err(FxError::NoOfflineCache(pair_key))
+                    Err(err)
                 }
             }
         }
-    }
-
-    fn load_cache_map(&self) -> Result<HashMap<String, CachedRateEntry>, FxError> {
-        if !self.cache_path.exists() {
-            return Ok(HashMap::new());
-        }
-        let content = fs::read_to_string(&self.cache_path)
-            .map_err(|e| FxError::Storage(format!("No se pudo leer la caché: {e}")))?;
-        serde_json::from_str(&content)
-            .map_err(|e| FxError::Parse(format!("Caché JSON corrupta: {e}")))
-    }
-
-    fn save_cache_map(&self, map: &HashMap<String, CachedRateEntry>) -> Result<(), FxError> {
-        if let Some(parent) = self.cache_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| FxError::Storage(format!("No se pudo crear directorio de caché: {e}")))?;
-        }
-        let serialized = serde_json::to_string_pretty(map)
-            .map_err(|e| FxError::Parse(format!("Error serializando caché: {e}")))?;
-
-        let tmp_path = self.cache_path.with_extension("json.tmp");
-        fs::write(&tmp_path, serialized)
-            .map_err(|e| FxError::Storage(format!("Error escribiendo caché temporal: {e}")))?;
-        fs::rename(&tmp_path, &self.cache_path)
-            .map_err(|e| FxError::Storage(format!("Error actualizando archivo de caché: {e}")))?;
-        Ok(())
     }
 }
 
@@ -162,7 +250,7 @@ pub fn get_rate_with_default_client(
     force_refresh: bool,
     now_secs: u64,
 ) -> Result<RateOutcome, FxError> {
-    let client = FrankfurterClient::new();
+    let client = FrankfurterClient::shared();
     let fetcher = |b: &str, q: &str| client.fetch_rate(b, q);
     let repo = RateRepository::new(cache_dir, &fetcher);
     repo.get_rate(base, quote, force_refresh, now_secs)
@@ -183,13 +271,10 @@ pub struct CachedRateSummary {
 
 pub fn list_cached_rates(cache_dir: &Path, now_secs: u64) -> Result<Vec<CachedRateSummary>, FxError> {
     let cache_path = cache_dir.join(CACHE_FILENAME);
-    if !cache_path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = fs::read_to_string(&cache_path)
-        .map_err(|e| FxError::Storage(format!("No se pudo leer la caché: {e}")))?;
-    let map: HashMap<String, CachedRateEntry> = serde_json::from_str(&content)
-        .map_err(|e| FxError::Parse(format!("Caché JSON corrupta: {e}")))?;
+    let map = {
+        let mut guard = cache_mutex().lock().unwrap_or_else(|e| e.into_inner());
+        read_cache_map_locked(&cache_path, &mut guard)
+    };
 
     let mut items: Vec<CachedRateSummary> = map
         .into_iter()
@@ -260,32 +345,33 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_stale_cache_when_offline() {
+    fn falls_back_to_stale_cache_when_offline_and_propagates_404() {
         let dir = temp_dir("offline_stale");
-        let online = Cell::new(true);
-        let fetcher = |b: &str, q: &str| {
-            if online.get() {
-                Ok(ApiRateResponse {
-                    date: "2026-12-15".to_string(),
-                    base: b.to_string(),
-                    quote: q.to_string(),
-                    rate: Decimal::from_str("19.85").unwrap(),
-                })
-            } else {
-                Err(FxError::Network("sin internet".to_string()))
-            }
+        let mode = Cell::new(0u8);
+        let fetcher = |b: &str, q: &str| match mode.get() {
+            0 => Ok(ApiRateResponse {
+                date: "2026-12-15".to_string(),
+                base: b.to_string(),
+                quote: q.to_string(),
+                rate: Decimal::from_str("19.85").unwrap(),
+            }),
+            1 => Err(FxError::Network("sin internet".to_string())),
+            _ => Err(FxError::HttpStatus(404)),
         };
 
         let repo = RateRepository::new(&dir, &fetcher);
         let initial = repo.get_rate("USD", "MXN", false, 1_000).unwrap();
         assert_eq!(initial.status, CacheStatus::Updated);
 
-        online.set(false);
-        // Han pasado más de 3600s, falla red -> debe devolver dato guardado vencido
+        mode.set(1);
         let stale = repo.get_rate("USD", "MXN", false, 10_000).unwrap();
         assert_eq!(stale.status, CacheStatus::OfflineStale);
         assert_eq!(stale.entry.date, "2026-12-15");
         assert_eq!(stale.entry.rate.to_string(), "19.85");
+
+        mode.set(2);
+        let http_404 = repo.get_rate("USD", "MXN", false, 10_000);
+        assert_eq!(http_404, Err(FxError::HttpStatus(404)));
 
         let _ = fs::remove_dir_all(&dir);
     }

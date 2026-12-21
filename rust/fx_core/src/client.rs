@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use rust_decimal::Decimal;
@@ -43,6 +44,12 @@ impl FrankfurterClient {
             .user_agent("DivisaFX-Android-RustCore/1.0")
             .build();
         Self { agent }
+    }
+
+    /// Instancia compartida para reutilizar el pool de conexiones HTTP y el contexto TLS (rustls).
+    pub fn shared() -> &'static Self {
+        static INSTANCE: OnceLock<FrankfurterClient> = OnceLock::new();
+        INSTANCE.get_or_init(Self::new)
     }
 
     /// Consulta GET https://api.frankfurter.dev/v2/rate/{base}/{quote} usando rustls puro.

@@ -18,6 +18,7 @@ struct BridgeSuccessResponse {
     base: String,
     quote: String,
     rate: String,
+    raw_rate: String,
     inverse_rate: String,
     normalized_amount: String,
     converted_amount: String,
@@ -47,14 +48,24 @@ struct ConversionOnlyResponse {
 fn to_jstring(env: &mut JNIEnv<'_>, text: &str) -> jstring {
     match env.new_string(text) {
         Ok(s) => s.into_raw(),
-        Err(_) => std::ptr::null_mut(),
+        Err(_) => {
+            let _ = env.exception_clear();
+            std::ptr::null_mut()
+        }
     }
 }
 
 fn read_jstring(env: &mut JNIEnv<'_>, input: &JString<'_>) -> Result<String, FxError> {
-    env.get_string(input)
-        .map(|s| s.into())
-        .map_err(|e| FxError::Parse(format!("Error leyendo JString JNI: {e}")))
+    if input.is_null() {
+        return Err(FxError::Parse("Argumento JString nulo en llamada JNI".to_string()));
+    }
+    match env.get_string(input) {
+        Ok(s) => Ok(s.into()),
+        Err(e) => {
+            let _ = env.exception_clear();
+            Err(FxError::Parse(format!("Error leyendo JString JNI: {e}")))
+        }
+    }
 }
 
 fn error_json(err: &FxError) -> String {
@@ -105,6 +116,7 @@ pub fn execute_rate_and_convert(
         base: outcome.entry.base,
         quote: outcome.entry.quote,
         rate: format_rate(outcome.entry.rate),
+        raw_rate: outcome.entry.rate.to_string(),
         inverse_rate: format_rate(inv),
         normalized_amount: amount.to_string(),
         converted_amount: format_money(converted),

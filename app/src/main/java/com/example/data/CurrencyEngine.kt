@@ -31,6 +31,8 @@ interface CurrencyEngine {
     fun listCachedRates(
         nowSecs: Long = System.currentTimeMillis() / 1000L,
     ): List<CachedRateSummary>
+
+    fun cancelInFlight() {}
 }
 
 object CurrencyEngineProvider {

@@ -7,6 +7,8 @@ import com.example.model.EngineRuntime
 import com.example.model.FxLoadResult
 import com.example.model.RecalculationResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class FxRepository(
@@ -27,13 +29,19 @@ class FxRepository(
         amountInput: String,
         forceRefresh: Boolean,
     ): FxLoadResult = withContext(Dispatchers.IO) {
-        saveActivePair(base, quote)
-        engine.getRateAndConvert(
+        currentCoroutineContext().ensureActive()
+        val result = engine.getRateAndConvert(
             base = base,
             quote = quote,
             amountInput = amountInput,
             forceRefresh = forceRefresh,
         )
+        currentCoroutineContext().ensureActive()
+        result
+    }
+
+    fun cancelInFlight() {
+        engine.cancelInFlight()
     }
 
     fun recalculateWithRate(amountInput: String, rateStr: String): RecalculationResult {

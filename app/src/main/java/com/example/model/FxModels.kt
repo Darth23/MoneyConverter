@@ -15,6 +15,7 @@ data class FxConversionResult(
     val base: String,
     val quote: String,
     val rate: String,
+    val rawRate: String = rate,
     val inverseRate: String,
     val normalizedAmount: String,
     val convertedAmount: String,
