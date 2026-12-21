@@ -7,6 +7,7 @@ import com.example.data.FxParseException
 import com.example.data.JvmMirrorFxEngine
 import com.example.data.OkHttpFrankfurterV2Fetcher
 import com.example.data.RawRateResponse
+import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.FxLoadResult
 import com.example.model.SupportedCurrencies
@@ -429,5 +430,39 @@ class FxEngineTest {
         val client = OkHttpFrankfurterV2Fetcher.sharedHttpClient
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
+    }
+
+    @Test
+    fun exposesFiftyUniqueValidIsoCurrenciesWithLocalizedNames() {
+        val all = SupportedCurrencies.all
+        assertTrue("Expected at least 50 currencies, got ${all.size}", all.size >= 50)
+        assertEquals(all.size, all.map { it.code }.toSet().size)
+        for (currency in all) {
+            assertTrue("Invalid ISO code ${currency.code}", JvmMirrorFxEngine.isValidCurrencyCode(currency.code))
+            assertTrue(currency.displayName(AppLanguage.ES).isNotBlank())
+            assertTrue(currency.displayName(AppLanguage.EN).isNotBlank())
+            assertTrue(currency.displayName(AppLanguage.FR).isNotBlank())
+            assertTrue(currency.displayName(AppLanguage.PT).isNotBlank())
+        }
+
+        val usd = SupportedCurrencies.findByCode("usd")
+        assertEquals("Dólar estadounidense", usd.displayName(AppLanguage.ES))
+        assertEquals("US Dollar", usd.displayName(AppLanguage.EN))
+        assertEquals("Dollar américain", usd.displayName(AppLanguage.FR))
+        assertEquals("Dólar americano", usd.displayName(AppLanguage.PT))
+
+        val unknown = SupportedCurrencies.findByCode("zzz")
+        assertEquals("ZZZ", unknown.code)
+        assertEquals("ZZZ", unknown.displayName(AppLanguage.EN))
+    }
+
+    @Test
+    fun parsesAppLanguageTagsSafelyWithSpanishFallback() {
+        assertEquals(AppLanguage.EN, AppLanguage.fromTag("en-US"))
+        assertEquals(AppLanguage.FR, AppLanguage.fromTag("FR"))
+        assertEquals(AppLanguage.PT, AppLanguage.fromTag(" pt_BR "))
+        assertEquals(AppLanguage.ES, AppLanguage.fromTag("es"))
+        assertEquals(AppLanguage.ES, AppLanguage.fromTag(null))
+        assertEquals(AppLanguage.ES, AppLanguage.fromTag("xx"))
     }
 }

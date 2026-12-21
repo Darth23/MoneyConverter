@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FxRepository
+import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.CachedRateSummary
 import com.example.model.EngineRuntime
@@ -34,8 +35,10 @@ data class FxUiState(
     val isRefreshing: Boolean = false,
     val inputError: String? = null,
     val loadError: String? = null,
+    val loadErrorCode: String? = null,
     val warningMessage: String? = null,
-    val backgroundSyncEnabled: Boolean = false,
+    val backgroundSyncEnabled: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.ES,
     val showCacheModal: Boolean = false,
     val cachedRates: List<CachedRateSummary> = emptyList(),
 )
@@ -54,11 +57,19 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
             quoteCurrency = repository.getSavedPair().second,
             engineRuntime = repository.activeRuntime,
             backgroundSyncEnabled = repository.isBackgroundSyncEnabled(),
+            appLanguage = repository.getSavedLanguage(),
         )
     )
     val uiState: StateFlow<FxUiState> = _uiState.asStateFlow()
 
     init {
+        if (_uiState.value.backgroundSyncEnabled) {
+            FxWorkScheduler.setPeriodicSyncEnabled(
+                context = getApplication(),
+                enabled = true,
+                replaceExisting = false,
+            )
+        }
         loadRate(forceRefresh = false)
     }
 
@@ -131,6 +142,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                 cacheStatus = null,
                 warningMessage = null,
                 loadError = null,
+                loadErrorCode = null,
             )
         }
         loadRate(forceRefresh = false)
@@ -147,8 +159,18 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onToggleBackgroundSync(enabled: Boolean) {
         repository.setBackgroundSyncEnabled(enabled)
-        FxWorkScheduler.setPeriodicSyncEnabled(getApplication(), enabled)
+        FxWorkScheduler.setPeriodicSyncEnabled(
+            context = getApplication(),
+            enabled = enabled,
+            replaceExisting = true,
+        )
         _uiState.update { it.copy(backgroundSyncEnabled = enabled) }
+    }
+
+    fun onLanguageSelected(language: AppLanguage) {
+        if (language == _uiState.value.appLanguage) return
+        repository.saveLanguage(language)
+        _uiState.update { it.copy(appLanguage = language) }
     }
 
     fun onOpenCacheModal() {
@@ -189,6 +211,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                 isLoading = it.appliedRate == null,
                 isRefreshing = forceRefresh,
                 loadError = null,
+                loadErrorCode = null,
             )
         }
 
@@ -234,6 +257,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                             isRefreshing = false,
                             inputError = if (recalc.ok) null else recalc.errorMessage,
                             loadError = null,
+                            loadErrorCode = null,
                             warningMessage = data.warning,
                             cachedRates = refreshedCache ?: state.cachedRates,
                         )
@@ -247,6 +271,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                             isLoading = false,
                             isRefreshing = false,
                             loadError = result.message,
+                            loadErrorCode = result.code,
                         )
                     }
                 }

@@ -57,7 +57,11 @@ class FxSyncWorker(
 object FxWorkScheduler {
     private const val UNIQUE_WORK_NAME = "fx_periodic_rate_sync"
 
-    fun setPeriodicSyncEnabled(context: Context, enabled: Boolean) {
+    fun setPeriodicSyncEnabled(
+        context: Context,
+        enabled: Boolean,
+        replaceExisting: Boolean = true,
+    ) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
@@ -73,9 +77,15 @@ object FxWorkScheduler {
             .setConstraints(constraints)
             .build()
 
+        val policy = if (replaceExisting) {
+            ExistingPeriodicWorkPolicy.UPDATE
+        } else {
+            ExistingPeriodicWorkPolicy.KEEP
+        }
+
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            policy,
             request,
         )
     }

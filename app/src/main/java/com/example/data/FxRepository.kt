@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.model.AppLanguage
 import com.example.model.CachedRateSummary
 import com.example.model.EngineRuntime
 import com.example.model.FxLoadResult
@@ -73,10 +74,17 @@ class FxRepository(
             .apply()
     }
 
-    fun isBackgroundSyncEnabled(): Boolean = prefs.getBoolean(KEY_SYNC_ENABLED, false)
+    fun isBackgroundSyncEnabled(): Boolean = prefs.getBoolean(KEY_SYNC_ENABLED, true)
 
     fun setBackgroundSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SYNC_ENABLED, enabled).apply()
+    }
+
+    fun getSavedLanguage(): AppLanguage =
+        AppLanguage.fromTag(prefs.getString(KEY_LANGUAGE, AppLanguage.ES.tag))
+
+    fun saveLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_LANGUAGE, language.tag).apply()
     }
 
     companion object {
@@ -84,5 +92,6 @@ class FxRepository(
         private const val KEY_BASE = "active_base"
         private const val KEY_QUOTE = "active_quote"
         private const val KEY_SYNC_ENABLED = "bg_sync_enabled"
+        private const val KEY_LANGUAGE = "app_language"
     }
 }

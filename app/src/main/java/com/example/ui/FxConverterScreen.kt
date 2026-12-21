@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,11 +34,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cached
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
@@ -46,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +66,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +86,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +106,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
 import com.example.data.CurrencyEngine
+import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.CachedRateSummary
 import com.example.model.CurrencyInfo
@@ -113,6 +126,7 @@ import com.example.ui.theme.StatusOfflineContainerLight
 import com.example.ui.theme.StatusOfflineContentDark
 import com.example.ui.theme.StatusOfflineContentLight
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,75 +142,106 @@ fun FxConverterScreen(
     onSwapCurrencies: () -> Unit,
     onManualRefresh: () -> Unit,
     onToggleBackgroundSync: (Boolean) -> Unit,
+    onLanguageSelect: (AppLanguage) -> Unit,
     onOpenCacheModal: () -> Unit,
     onDismissCacheModal: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            DrawerMenuSheetContent(
+                engineRuntime = state.engineRuntime,
+                backgroundSyncEnabled = state.backgroundSyncEnabled,
+                appLanguage = state.appLanguage,
+                onToggleBackgroundSync = onToggleBackgroundSync,
+                onLanguageSelect = onLanguageSelect,
+                onOpenCacheModal = {
+                    scope.launch {
+                        drawerState.close()
+                        onOpenCacheModal()
+                    }
+                },
+                onCloseDrawer = {
+                    scope.launch { drawerState.close() }
+                },
+            )
+        },
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                HeaderSection(
-                    engineRuntime = state.engineRuntime,
-                    onOpenCacheModal = onOpenCacheModal,
-                )
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    HeaderSection(
+                        engineRuntime = state.engineRuntime,
+                        onOpenMenu = { scope.launch { drawerState.open() } },
+                        onOpenCacheModal = onOpenCacheModal,
+                    )
 
-                ConversionResultCard(
-                    baseCurrency = state.baseCurrency,
-                    quoteCurrency = state.quoteCurrency,
-                    convertedAmount = state.convertedAmount,
-                    appliedRate = state.appliedRate,
-                    inverseRate = state.inverseRate,
-                    referenceDate = state.referenceDate,
-                    fetchedAtSeconds = state.fetchedAtSeconds,
-                    cacheStatus = state.cacheStatus,
-                    isLoading = state.isLoading,
-                    isRefreshing = state.isRefreshing,
-                    warningMessage = state.warningMessage,
-                    onManualRefresh = onManualRefresh,
-                )
+                    ConversionResultCard(
+                        baseCurrency = state.baseCurrency,
+                        quoteCurrency = state.quoteCurrency,
+                        convertedAmount = state.convertedAmount,
+                        appliedRate = state.appliedRate,
+                        inverseRate = state.inverseRate,
+                        referenceDate = state.referenceDate,
+                        fetchedAtSeconds = state.fetchedAtSeconds,
+                        cacheStatus = state.cacheStatus,
+                        isLoading = state.isLoading,
+                        isRefreshing = state.isRefreshing,
+                        warningMessage = state.warningMessage,
+                        appLanguage = state.appLanguage,
+                        onManualRefresh = onManualRefresh,
+                    )
 
-                LoadErrorBanner(
-                    loadError = state.loadError,
-                    isRefreshing = state.isRefreshing,
-                    onRetry = onManualRefresh,
-                )
+                    LoadErrorBanner(
+                        loadError = state.loadError,
+                        loadErrorCode = state.loadErrorCode,
+                        isRefreshing = state.isRefreshing,
+                        onRetry = onManualRefresh,
+                    )
 
-                AmountAndCurrencyCard(
-                    amountInput = state.amountInput,
-                    inputError = state.inputError,
-                    baseCurrency = state.baseCurrency,
-                    quoteCurrency = state.quoteCurrency,
-                    onAmountChange = onAmountChange,
-                    onQuickAmountSelect = onQuickAmountSelect,
-                    onBaseCurrencySelect = onBaseCurrencySelect,
-                    onQuoteCurrencySelect = onQuoteCurrencySelect,
-                    onSwapCurrencies = onSwapCurrencies,
-                )
+                    AmountAndCurrencyCard(
+                        amountInput = state.amountInput,
+                        inputError = state.inputError,
+                        baseCurrency = state.baseCurrency,
+                        quoteCurrency = state.quoteCurrency,
+                        appLanguage = state.appLanguage,
+                        onAmountChange = onAmountChange,
+                        onQuickAmountSelect = onQuickAmountSelect,
+                        onBaseCurrencySelect = onBaseCurrencySelect,
+                        onQuoteCurrencySelect = onQuoteCurrencySelect,
+                        onSwapCurrencies = onSwapCurrencies,
+                    )
 
-                RefreshAndSyncSection(
-                    isRefreshing = state.isRefreshing,
-                    backgroundSyncEnabled = state.backgroundSyncEnabled,
-                    onManualRefresh = onManualRefresh,
-                    onToggleBackgroundSync = onToggleBackgroundSync,
-                )
+                    RefreshActionButton(
+                        isRefreshing = state.isRefreshing,
+                        onManualRefresh = onManualRefresh,
+                    )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
             }
         }
     }
@@ -211,7 +256,186 @@ fun FxConverterScreen(
         ) {
             CacheHistorySheetContent(
                 cachedRates = state.cachedRates,
+                appLanguage = state.appLanguage,
                 onClose = onDismissCacheModal,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerMenuSheetContent(
+    engineRuntime: EngineRuntime,
+    backgroundSyncEnabled: Boolean,
+    appLanguage: AppLanguage,
+    onToggleBackgroundSync: (Boolean) -> Unit,
+    onLanguageSelect: (AppLanguage) -> Unit,
+    onOpenCacheModal: () -> Unit,
+    onCloseDrawer: () -> Unit,
+) {
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        windowInsets = WindowInsets.safeDrawing,
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .testTag("navigation_drawer_sheet"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.menu_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_api_source),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onCloseDrawer,
+                    modifier = Modifier.testTag("menu_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.menu_close),
+                    )
+                }
+            }
+
+            EngineBadge(engineRuntime = engineRuntime)
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text(
+                text = stringResource(R.string.menu_sync_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            OutlinedCard(
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.label_background_sync),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.desc_background_sync),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = backgroundSyncEnabled,
+                        onCheckedChange = onToggleBackgroundSync,
+                        modifier = Modifier.testTag("background_sync_switch"),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.menu_language_section),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AppLanguage.all.forEach { language ->
+                    val isSelected = language == appLanguage
+                    NavigationDrawerItem(
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(text = language.flag)
+                                Text(
+                                    text = language.nativeName,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        },
+                        selected = isSelected,
+                        onClick = { onLanguageSelect(language) },
+                        badge = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.testTag("language_option_${language.tag}"),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.menu_cache_action)) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                    )
+                },
+                selected = false,
+                onClick = onOpenCacheModal,
+                colors = NavigationDrawerItemDefaults.colors(
+                    unselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                ),
+                modifier = Modifier.testTag("drawer_cache_history_button"),
             )
         }
     }
@@ -220,11 +444,17 @@ fun FxConverterScreen(
 @Composable
 private fun LoadErrorBanner(
     loadError: String?,
+    loadErrorCode: String?,
     isRefreshing: Boolean,
     onRetry: () -> Unit,
 ) {
     AnimatedVisibility(visible = loadError != null) {
         loadError?.let { errorMsg ->
+            val displayMessage = if (loadErrorCode == "NO_OFFLINE_CACHE") {
+                stringResource(R.string.error_no_cache_offline)
+            } else {
+                errorMsg
+            }
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 shape = MaterialTheme.shapes.medium,
@@ -243,7 +473,7 @@ private fun LoadErrorBanner(
                         tint = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     Text(
-                        text = errorMsg,
+                        text = displayMessage,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f),
@@ -274,6 +504,7 @@ private fun AmountAndCurrencyCard(
     inputError: String?,
     baseCurrency: String,
     quoteCurrency: String,
+    appLanguage: AppLanguage,
     onAmountChange: (String) -> Unit,
     onQuickAmountSelect: (String) -> Unit,
     onBaseCurrencySelect: (String) -> Unit,
@@ -339,7 +570,11 @@ private fun AmountAndCurrencyCard(
                 },
                 isError = inputError != null,
                 supportingText = {
-                    val msg = inputError ?: stringResource(R.string.supporting_amount_input)
+                    val msg = if (inputError != null) {
+                        stringResource(R.string.error_invalid_amount)
+                    } else {
+                        stringResource(R.string.supporting_amount_input)
+                    }
                     Text(msg)
                 },
                 singleLine = true,
@@ -375,6 +610,7 @@ private fun AmountAndCurrencyCard(
                 label = stringResource(R.string.label_from_currency),
                 selectedCode = baseCurrency,
                 currencies = SupportedCurrencies.all,
+                appLanguage = appLanguage,
                 onCurrencySelected = onBaseCurrencySelect,
                 testTagPrefix = "base_currency",
             )
@@ -404,6 +640,7 @@ private fun AmountAndCurrencyCard(
                 label = stringResource(R.string.label_to_currency),
                 selectedCode = quoteCurrency,
                 currencies = SupportedCurrencies.all,
+                appLanguage = appLanguage,
                 onCurrencySelected = onQuoteCurrencySelect,
                 testTagPrefix = "quote_currency",
             )
@@ -412,74 +649,35 @@ private fun AmountAndCurrencyCard(
 }
 
 @Composable
-private fun RefreshAndSyncSection(
+private fun RefreshActionButton(
     isRefreshing: Boolean,
-    backgroundSyncEnabled: Boolean,
     onManualRefresh: () -> Unit,
-    onToggleBackgroundSync: (Boolean) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Button(
-            onClick = onManualRefresh,
-            enabled = !isRefreshing,
-            shape = MaterialTheme.shapes.medium,
-            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("manual_refresh_button"),
-        ) {
-            if (isRefreshing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(stringResource(R.string.action_refreshing))
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(stringResource(R.string.action_refresh))
-            }
-        }
-
-        OutlinedCard(
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.label_background_sync),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = stringResource(R.string.desc_background_sync),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = backgroundSyncEnabled,
-                    onCheckedChange = onToggleBackgroundSync,
-                    modifier = Modifier.testTag("background_sync_switch"),
-                )
-            }
+    Button(
+        onClick = onManualRefresh,
+        enabled = !isRefreshing,
+        shape = MaterialTheme.shapes.medium,
+        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .testTag("manual_refresh_button"),
+    ) {
+        if (isRefreshing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(stringResource(R.string.action_refreshing))
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(stringResource(R.string.action_refresh))
         }
     }
 }
@@ -487,14 +685,25 @@ private fun RefreshAndSyncSection(
 @Composable
 private fun HeaderSection(
     engineRuntime: EngineRuntime,
+    onOpenMenu: () -> Unit,
     onOpenCacheModal: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier.testTag("menu_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = stringResource(R.string.cd_open_menu),
+                )
+            }
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.app_name),
@@ -505,6 +714,8 @@ private fun HeaderSection(
                     text = stringResource(R.string.subtitle_api_source),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -519,36 +730,41 @@ private fun HeaderSection(
             }
         }
 
-        // Badge informativo de alto contraste (sin nodo clickable inactivo)
-        val badgeShape = RoundedCornerShape(8.dp)
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = badgeShape,
-            modifier = Modifier
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, badgeShape)
-                .testTag("engine_runtime_chip"),
+        EngineBadge(engineRuntime = engineRuntime)
+    }
+}
+
+@Composable
+private fun EngineBadge(engineRuntime: EngineRuntime) {
+    // Badge informativo de alto contraste (sin nodo clickable inactivo)
+    val badgeShape = RoundedCornerShape(8.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = badgeShape,
+        modifier = Modifier
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, badgeShape)
+            .testTag("engine_runtime_chip"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-                val labelText = when (engineRuntime) {
-                    EngineRuntime.RUST_JNI -> stringResource(R.string.engine_rust_native)
-                    EngineRuntime.JVM_BIGDECIMAL_MIRROR -> stringResource(R.string.engine_jvm_mirror)
-                }
-                Text(
-                    text = labelText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Icon(
+                imageVector = Icons.Rounded.Memory,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            val labelText = when (engineRuntime) {
+                EngineRuntime.RUST_JNI -> stringResource(R.string.engine_rust_native)
+                EngineRuntime.JVM_BIGDECIMAL_MIRROR -> stringResource(R.string.engine_jvm_mirror)
             }
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -556,6 +772,7 @@ private fun HeaderSection(
 @Composable
 private fun CacheHistorySheetContent(
     cachedRates: List<CachedRateSummary>,
+    appLanguage: AppLanguage,
     onClose: () -> Unit,
 ) {
     val isDark = isSystemInDarkTheme()
@@ -645,8 +862,8 @@ private fun CacheHistorySheetContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(cachedRates, key = { it.pairKey }) { entry ->
-                    val savedAtText = remember(entry.fetchedAtSeconds) {
-                        formatTimestamp(entry.fetchedAtSeconds)
+                    val savedAtText = remember(entry.fetchedAtSeconds, appLanguage) {
+                        formatTimestamp(entry.fetchedAtSeconds, appLanguage)
                     }
 
                     OutlinedCard(
@@ -686,7 +903,7 @@ private fun CacheHistorySheetContent(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "API: ${entry.date}",
+                                    text = stringResource(R.string.cache_api_label, entry.date),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -767,6 +984,7 @@ private fun ConversionResultCard(
     isLoading: Boolean,
     isRefreshing: Boolean,
     warningMessage: String?,
+    appLanguage: AppLanguage,
     onManualRefresh: () -> Unit,
 ) {
     val quoteInfo = remember(quoteCurrency) {
@@ -782,8 +1000,8 @@ private fun ConversionResultCard(
             )
         )
     }
-    val lastSyncText = remember(fetchedAtSeconds) {
-        fetchedAtSeconds?.let(::formatTimestamp) ?: "—"
+    val lastSyncText = remember(fetchedAtSeconds, appLanguage) {
+        fetchedAtSeconds?.let { formatTimestamp(it, appLanguage) } ?: "—"
     }
 
     Surface(
@@ -1026,6 +1244,7 @@ private fun CurrencyDropdownField(
     label: String,
     selectedCode: String,
     currencies: List<CurrencyInfo>,
+    appLanguage: AppLanguage,
     onCurrencySelected: (String) -> Unit,
     testTagPrefix: String,
 ) {
@@ -1038,7 +1257,7 @@ private fun CurrencyDropdownField(
         modifier = Modifier.fillMaxWidth(),
     ) {
         OutlinedTextField(
-            value = "${selectedInfo.flag}  ${selectedInfo.code} — ${selectedInfo.nameEs}",
+            value = "${selectedInfo.flag}  ${selectedInfo.code} — ${selectedInfo.displayName(appLanguage)}",
             onValueChange = {},
             readOnly = true,
             singleLine = true,
@@ -1055,6 +1274,7 @@ private fun CurrencyDropdownField(
         ExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 360.dp),
         ) {
             currencies.forEach { currency ->
                 DropdownMenuItem(
@@ -1070,7 +1290,7 @@ private fun CurrencyDropdownField(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = currency.nameEs,
+                                text = currency.displayName(appLanguage),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -1101,8 +1321,8 @@ private val QUICK_AMOUNTS = listOf("1", "50", "100", "500", "1000")
 
 private val timestampFormatter: ThreadLocal<Pair<Locale, SimpleDateFormat>> = ThreadLocal()
 
-private fun formatTimestamp(epochSeconds: Long): String {
-    val currentLocale = Locale.getDefault()
+private fun formatTimestamp(epochSeconds: Long, language: AppLanguage): String {
+    val currentLocale = Locale.forLanguageTag(language.tag)
     val cached = timestampFormatter.get()
     val formatter = if (cached != null && cached.first == currentLocale) {
         cached.second
