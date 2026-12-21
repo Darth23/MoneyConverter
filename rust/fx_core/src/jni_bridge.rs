@@ -1,14 +1,14 @@
 use std::path::Path;
-use std::str::FromStr;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
-use rust_decimal::Decimal;
 use serde::Serialize;
 
 use crate::cache::{get_rate_with_default_client, CacheStatus};
-use crate::decimal::{convert_amount, format_money, format_rate, inverse_rate, parse_amount};
+use crate::decimal::{
+    convert_amount, format_money, format_rate, inverse_rate, parse_amount, parse_rate_decimal,
+};
 use crate::error::FxError;
 
 #[derive(Serialize)]
@@ -118,7 +118,7 @@ pub fn execute_rate_and_convert(
         rate: format_rate(outcome.entry.rate),
         raw_rate: outcome.entry.rate.to_string(),
         inverse_rate: format_rate(inv),
-        normalized_amount: amount.to_string(),
+        normalized_amount: amount.normalize().to_string(),
         converted_amount: format_money(converted),
         date: outcome.entry.date,
         fetched_at: outcome.entry.fetched_at,
@@ -130,9 +130,9 @@ pub fn execute_rate_and_convert(
 }
 
 pub fn execute_convert_only(amount_input: &str, rate_str: &str) -> String {
-    let rate = match Decimal::from_str(rate_str.trim()) {
-        Ok(r) if r > Decimal::ZERO => r,
-        _ => {
+    let rate = match parse_rate_decimal(rate_str) {
+        Ok(r) => r,
+        Err(_) => {
             return serde_json::to_string(&ConversionOnlyResponse {
                 ok: false,
                 normalized_amount: "0".to_string(),
@@ -146,7 +146,7 @@ pub fn execute_convert_only(amount_input: &str, rate_str: &str) -> String {
     match parse_amount(amount_input).and_then(|amt| convert_amount(amt, rate).map(|c| (amt, c))) {
         Ok((amt, converted)) => serde_json::to_string(&ConversionOnlyResponse {
             ok: true,
-            normalized_amount: amt.to_string(),
+            normalized_amount: amt.normalize().to_string(),
             converted_amount: format_money(converted),
             error_message: None,
         })
@@ -172,22 +172,25 @@ pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeGetRateAndConver
     force_refresh: jboolean,
     now_secs: jlong,
 ) -> jstring {
-    let json = (|| -> Result<String, FxError> {
-        let cache_dir_str = read_jstring(&mut env, &cache_dir)?;
-        let base_str = read_jstring(&mut env, &base)?;
-        let quote_str = read_jstring(&mut env, &quote)?;
-        let amount_str = read_jstring(&mut env, &amount_input)?;
-        let ts = u64::try_from(now_secs.max(0)).unwrap_or(0);
-        Ok(execute_rate_and_convert(
-            &cache_dir_str,
-            &base_str,
-            &quote_str,
-            &amount_str,
-            force_refresh == JNI_TRUE,
-            ts,
-        ))
-    })()
-    .unwrap_or_else(|e| error_json(&e));
+    let json = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (|| -> Result<String, FxError> {
+            let cache_dir_str = read_jstring(&mut env, &cache_dir)?;
+            let base_str = read_jstring(&mut env, &base)?;
+            let quote_str = read_jstring(&mut env, &quote)?;
+            let amount_str = read_jstring(&mut env, &amount_input)?;
+            let ts = u64::try_from(now_secs.max(0)).unwrap_or(0);
+            Ok(execute_rate_and_convert(
+                &cache_dir_str,
+                &base_str,
+                &quote_str,
+                &amount_str,
+                force_refresh == JNI_TRUE,
+                ts,
+            ))
+        })()
+        .unwrap_or_else(|e| error_json(&e))
+    }))
+    .unwrap_or_else(|_| error_json(&FxError::Parse("Fallo interno en núcleo nativo Rust".to_string())));
 
     to_jstring(&mut env, &json)
 }
@@ -199,12 +202,15 @@ pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeConvertWithRate<
     amount_input: JString<'local>,
     rate_str: JString<'local>,
 ) -> jstring {
-    let json = (|| -> Result<String, FxError> {
-        let amount = read_jstring(&mut env, &amount_input)?;
-        let rate = read_jstring(&mut env, &rate_str)?;
-        Ok(execute_convert_only(&amount, &rate))
-    })()
-    .unwrap_or_else(|e| error_json(&e));
+    let json = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (|| -> Result<String, FxError> {
+            let amount = read_jstring(&mut env, &amount_input)?;
+            let rate = read_jstring(&mut env, &rate_str)?;
+            Ok(execute_convert_only(&amount, &rate))
+        })()
+        .unwrap_or_else(|e| error_json(&e))
+    }))
+    .unwrap_or_else(|_| error_json(&FxError::Parse("Fallo interno en cálculo decimal Rust".to_string())));
 
     to_jstring(&mut env, &json)
 }
@@ -216,12 +222,15 @@ pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeListCachedRates<
     cache_dir: JString<'local>,
     now_secs: jlong,
 ) -> jstring {
-    let json = (|| -> Result<String, FxError> {
-        let dir = read_jstring(&mut env, &cache_dir)?;
-        let ts = u64::try_from(now_secs.max(0)).unwrap_or(0);
-        let items = crate::cache::list_cached_rates(Path::new(&dir), ts)?;
-        serde_json::to_string(&items).map_err(|e| FxError::Parse(e.to_string()))
-    })()
+    let json = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (|| -> Result<String, FxError> {
+            let dir = read_jstring(&mut env, &cache_dir)?;
+            let ts = u64::try_from(now_secs.max(0)).unwrap_or(0);
+            let items = crate::cache::list_cached_rates(Path::new(&dir), ts)?;
+            serde_json::to_string(&items).map_err(|e| FxError::Parse(e.to_string()))
+        })()
+        .unwrap_or_else(|_| "[]".to_string())
+    }))
     .unwrap_or_else(|_| "[]".to_string());
 
     to_jstring(&mut env, &json)

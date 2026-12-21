@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -66,10 +66,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -86,7 +89,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
+import com.example.data.CurrencyEngine
 import com.example.model.CacheStatus
 import com.example.model.CachedRateSummary
 import com.example.model.CurrencyInfo
@@ -105,11 +112,12 @@ import com.example.ui.theme.StatusOfflineContainerDark
 import com.example.ui.theme.StatusOfflineContainerLight
 import com.example.ui.theme.StatusOfflineContentDark
 import com.example.ui.theme.StatusOfflineContentLight
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FxConverterScreen(
     state: FxUiState,
@@ -124,12 +132,6 @@ fun FxConverterScreen(
     onDismissCacheModal: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    var swapRotationTarget by remember { mutableFloatStateOf(0f) }
-    val swapRotation by animateFloatAsState(
-        targetValue = swapRotationTarget,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "swap_rotation",
-    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -149,245 +151,50 @@ fun FxConverterScreen(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Header con ícono de historial/caché en lugar de botón duplicado
                 HeaderSection(
                     engineRuntime = state.engineRuntime,
                     onOpenCacheModal = onOpenCacheModal,
                 )
 
-                // Hero Result & Rate Card
                 ConversionResultCard(
-                    state = state,
+                    baseCurrency = state.baseCurrency,
+                    quoteCurrency = state.quoteCurrency,
+                    convertedAmount = state.convertedAmount,
+                    appliedRate = state.appliedRate,
+                    inverseRate = state.inverseRate,
+                    referenceDate = state.referenceDate,
+                    fetchedAtSeconds = state.fetchedAtSeconds,
+                    cacheStatus = state.cacheStatus,
+                    isLoading = state.isLoading,
+                    isRefreshing = state.isRefreshing,
+                    warningMessage = state.warningMessage,
                     onManualRefresh = onManualRefresh,
                 )
 
-                // Error banner if offline with no cached pair
-                AnimatedVisibility(visible = state.loadError != null) {
-                    state.loadError?.let { errorMsg ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("error_banner"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                                Text(
-                                    text = errorMsg,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
+                LoadErrorBanner(
+                    loadError = state.loadError,
+                    isRefreshing = state.isRefreshing,
+                    onRetry = onManualRefresh,
+                )
 
-                // Amount + Currency Selectors Card
-                ElevatedCard(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        val baseInfo = remember(state.baseCurrency) {
-                            SupportedCurrencies.findByCode(state.baseCurrency)
-                        }
+                AmountAndCurrencyCard(
+                    amountInput = state.amountInput,
+                    inputError = state.inputError,
+                    baseCurrency = state.baseCurrency,
+                    quoteCurrency = state.quoteCurrency,
+                    onAmountChange = onAmountChange,
+                    onQuickAmountSelect = onQuickAmountSelect,
+                    onBaseCurrencySelect = onBaseCurrencySelect,
+                    onQuoteCurrencySelect = onQuoteCurrencySelect,
+                    onSwapCurrencies = onSwapCurrencies,
+                )
 
-                        OutlinedTextField(
-                            value = state.amountInput,
-                            onValueChange = onAmountChange,
-                            label = { Text(stringResource(R.string.label_amount)) },
-                            placeholder = { Text(stringResource(R.string.hint_amount)) },
-                            prefix = baseInfo.symbol?.let { symbol ->
-                                {
-                                    Text(
-                                        text = "$symbol ",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.testTag("amount_currency_prefix"),
-                                    )
-                                }
-                            },
-                            suffix = {
-                                Text(
-                                    text = state.baseCurrency,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.testTag("amount_currency_suffix"),
-                                )
-                            },
-                            trailingIcon = {
-                                if (state.amountInput.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { onAmountChange("") },
-                                        modifier = Modifier.testTag("clear_amount_button"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Clear,
-                                            contentDescription = "Limpiar monto",
-                                        )
-                                    }
-                                }
-                            },
-                            isError = state.inputError != null,
-                            supportingText = {
-                                val msg = state.inputError
-                                    ?: "Acepta coma (1250,50) o punto decimal (1250.50)"
-                                Text(msg)
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("amount_input"),
-                        )
-
-                        // Quick amount presets
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            QUICK_AMOUNTS.forEach { preset ->
-                                FilterChip(
-                                    selected = state.amountInput == preset,
-                                    onClick = { onQuickAmountSelect(preset) },
-                                    label = {
-                                        Text(
-                                            text = preset,
-                                            fontFamily = JetBrainsMonoFamily,
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("quick_amount_$preset"),
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Dropdown 1: Moneda a convertir (Base)
-                        CurrencyDropdownField(
-                            label = stringResource(R.string.label_from_currency),
-                            selectedCode = state.baseCurrency,
-                            currencies = SupportedCurrencies.all,
-                            onCurrencySelected = onBaseCurrencySelect,
-                            testTagPrefix = "base_currency",
-                        )
-
-                        // Swap button centered between the two independent dropdowns
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    swapRotationTarget += 180f
-                                    onSwapCurrencies()
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("swap_currencies_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SwapVert,
-                                    contentDescription = stringResource(R.string.cd_swap_currencies),
-                                    modifier = Modifier.rotate(swapRotation),
-                                )
-                            }
-                        }
-
-                        // Dropdown 2: Moneda a obtener (Quote)
-                        CurrencyDropdownField(
-                            label = stringResource(R.string.label_to_currency),
-                            selectedCode = state.quoteCurrency,
-                            currencies = SupportedCurrencies.all,
-                            onCurrencySelected = onQuoteCurrencySelect,
-                            testTagPrefix = "quote_currency",
-                        )
-                    }
-                }
-
-                // Único botón principal de actualización manual
-                Button(
-                    onClick = onManualRefresh,
-                    enabled = !state.isRefreshing,
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("manual_refresh_button"),
-                ) {
-                    if (state.isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(stringResource(R.string.action_refreshing))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(stringResource(R.string.action_refresh))
-                    }
-                }
-
-                // Optional WorkManager periodic refresh card
-                OutlinedCard(
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.label_background_sync),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = stringResource(R.string.desc_background_sync),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = state.backgroundSyncEnabled,
-                            onCheckedChange = onToggleBackgroundSync,
-                            modifier = Modifier.testTag("background_sync_switch"),
-                        )
-                    }
-                }
+                RefreshAndSyncSection(
+                    isRefreshing = state.isRefreshing,
+                    backgroundSyncEnabled = state.backgroundSyncEnabled,
+                    onManualRefresh = onManualRefresh,
+                    onToggleBackgroundSync = onToggleBackgroundSync,
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -406,6 +213,273 @@ fun FxConverterScreen(
                 cachedRates = state.cachedRates,
                 onClose = onDismissCacheModal,
             )
+        }
+    }
+}
+
+@Composable
+private fun LoadErrorBanner(
+    loadError: String?,
+    isRefreshing: Boolean,
+    onRetry: () -> Unit,
+) {
+    AnimatedVisibility(visible = loadError != null) {
+        loadError?.let { errorMsg ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("error_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = errorMsg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = onRetry,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.testTag("error_retry_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(
+                                alpha = if (isRefreshing) 0.38f else 1f
+                            ),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AmountAndCurrencyCard(
+    amountInput: String,
+    inputError: String?,
+    baseCurrency: String,
+    quoteCurrency: String,
+    onAmountChange: (String) -> Unit,
+    onQuickAmountSelect: (String) -> Unit,
+    onBaseCurrencySelect: (String) -> Unit,
+    onQuoteCurrencySelect: (String) -> Unit,
+    onSwapCurrencies: () -> Unit,
+) {
+    var swapRotationTarget by remember { mutableFloatStateOf(0f) }
+    val swapRotation by animateFloatAsState(
+        targetValue = swapRotationTarget,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "swap_rotation",
+    )
+    val baseInfo = remember(baseCurrency) { SupportedCurrencies.findByCode(baseCurrency) }
+
+    ElevatedCard(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            OutlinedTextField(
+                value = amountInput,
+                onValueChange = onAmountChange,
+                label = { Text(stringResource(R.string.label_amount)) },
+                placeholder = { Text(stringResource(R.string.hint_amount)) },
+                prefix = baseInfo.symbol?.let { symbol ->
+                    {
+                        Text(
+                            text = "$symbol ",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("amount_currency_prefix"),
+                        )
+                    }
+                },
+                suffix = {
+                    Text(
+                        text = baseCurrency,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("amount_currency_suffix"),
+                    )
+                },
+                trailingIcon = {
+                    if (amountInput.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onAmountChange("") },
+                            modifier = Modifier.testTag("clear_amount_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = stringResource(R.string.cd_clear_amount),
+                            )
+                        }
+                    }
+                },
+                isError = inputError != null,
+                supportingText = {
+                    val msg = inputError ?: stringResource(R.string.supporting_amount_input)
+                    Text(msg)
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("amount_input"),
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                QUICK_AMOUNTS.forEach { preset ->
+                    FilterChip(
+                        selected = amountInput == preset,
+                        onClick = { onQuickAmountSelect(preset) },
+                        label = {
+                            Text(
+                                text = preset,
+                                fontFamily = JetBrainsMonoFamily,
+                            )
+                        },
+                        modifier = Modifier.testTag("quick_amount_$preset"),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            CurrencyDropdownField(
+                label = stringResource(R.string.label_from_currency),
+                selectedCode = baseCurrency,
+                currencies = SupportedCurrencies.all,
+                onCurrencySelected = onBaseCurrencySelect,
+                testTagPrefix = "base_currency",
+            )
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilledTonalIconButton(
+                    onClick = {
+                        swapRotationTarget += 180f
+                        onSwapCurrencies()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("swap_currencies_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapVert,
+                        contentDescription = stringResource(R.string.cd_swap_currencies),
+                        modifier = Modifier.rotate(swapRotation),
+                    )
+                }
+            }
+
+            CurrencyDropdownField(
+                label = stringResource(R.string.label_to_currency),
+                selectedCode = quoteCurrency,
+                currencies = SupportedCurrencies.all,
+                onCurrencySelected = onQuoteCurrencySelect,
+                testTagPrefix = "quote_currency",
+            )
+        }
+    }
+}
+
+@Composable
+private fun RefreshAndSyncSection(
+    isRefreshing: Boolean,
+    backgroundSyncEnabled: Boolean,
+    onManualRefresh: () -> Unit,
+    onToggleBackgroundSync: (Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Button(
+            onClick = onManualRefresh,
+            enabled = !isRefreshing,
+            shape = MaterialTheme.shapes.medium,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .testTag("manual_refresh_button"),
+        ) {
+            if (isRefreshing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(stringResource(R.string.action_refreshing))
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(stringResource(R.string.action_refresh))
+            }
+        }
+
+        OutlinedCard(
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.label_background_sync),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.desc_background_sync),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = backgroundSyncEnabled,
+                    onCheckedChange = onToggleBackgroundSync,
+                    modifier = Modifier.testTag("background_sync_switch"),
+                )
+            }
         }
     }
 }
@@ -445,17 +519,26 @@ private fun HeaderSection(
             }
         }
 
-        AssistChip(
-            onClick = {},
-            enabled = false,
-            leadingIcon = {
+        // Badge informativo de alto contraste (sin nodo clickable inactivo)
+        val badgeShape = RoundedCornerShape(8.dp)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = badgeShape,
+            modifier = Modifier
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, badgeShape)
+                .testTag("engine_runtime_chip"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Memory,
                     contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp),
                 )
-            },
-            label = {
                 val labelText = when (engineRuntime) {
                     EngineRuntime.RUST_JNI -> stringResource(R.string.engine_rust_native)
                     EngineRuntime.JVM_BIGDECIMAL_MIRROR -> stringResource(R.string.engine_jvm_mirror)
@@ -463,10 +546,10 @@ private fun HeaderSection(
                 Text(
                     text = labelText,
                     style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            modifier = Modifier.testTag("engine_runtime_chip"),
-        )
+            }
+        }
     }
 }
 
@@ -476,6 +559,19 @@ private fun CacheHistorySheetContent(
     onClose: () -> Unit,
 ) {
     val isDark = isSystemInDarkTheme()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val nowSecondsState = remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+
+    // Ticker en memoria consciente del ciclo de vida; la lectura se difiere a CacheTtlBadge
+    // para evitar recomponer toda la hoja y la lista en cada segundo.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(1000L)
+                nowSecondsState.longValue = System.currentTimeMillis() / 1000L
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -549,15 +645,8 @@ private fun CacheHistorySheetContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(cachedRates, key = { it.pairKey }) { entry ->
-                    val badgeBg = if (entry.isExpired) {
-                        if (isDark) StatusOfflineContainerDark else StatusOfflineContainerLight
-                    } else {
-                        if (isDark) StatusFreshContainerDark else StatusFreshContainerLight
-                    }
-                    val badgeFg = if (entry.isExpired) {
-                        if (isDark) StatusOfflineContentDark else StatusOfflineContentLight
-                    } else {
-                        if (isDark) StatusFreshContentDark else StatusFreshContentLight
+                    val savedAtText = remember(entry.fetchedAtSeconds) {
+                        formatTimestamp(entry.fetchedAtSeconds)
                     }
 
                     OutlinedCard(
@@ -580,21 +669,11 @@ private fun CacheHistorySheetContent(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontFamily = JetBrainsMonoFamily,
                                 )
-                                Surface(
-                                    color = badgeBg,
-                                    shape = CircleShape,
-                                ) {
-                                    Text(
-                                        text = formatTtlRemaining(
-                                            remainingSeconds = entry.ttlRemainingSeconds,
-                                            isExpired = entry.isExpired,
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeFg,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
+                                CacheTtlBadge(
+                                    fetchedAtSeconds = entry.fetchedAtSeconds,
+                                    isDark = isDark,
+                                    nowSecondsProvider = { nowSecondsState.longValue },
+                                )
                             }
 
                             Row(
@@ -614,7 +693,7 @@ private fun CacheHistorySheetContent(
                             }
 
                             Text(
-                                text = "Guardado: ${formatTimestamp(entry.fetchedAtSeconds)}",
+                                text = stringResource(R.string.cache_entry_saved, savedAtText),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -638,12 +717,60 @@ private fun CacheHistorySheetContent(
 }
 
 @Composable
+private fun CacheTtlBadge(
+    fetchedAtSeconds: Long,
+    isDark: Boolean,
+    nowSecondsProvider: () -> Long,
+) {
+    val nowSeconds = nowSecondsProvider()
+    val isExpired = CurrencyEngine.isCacheEntryExpired(fetchedAtSeconds, nowSeconds)
+    val remainingSeconds = CurrencyEngine.ttlRemainingSeconds(fetchedAtSeconds, nowSeconds)
+
+    val badgeBg = if (isExpired) {
+        if (isDark) StatusOfflineContainerDark else StatusOfflineContainerLight
+    } else {
+        if (isDark) StatusFreshContainerDark else StatusFreshContainerLight
+    }
+    val badgeFg = if (isExpired) {
+        if (isDark) StatusOfflineContentDark else StatusOfflineContentLight
+    } else {
+        if (isDark) StatusFreshContentDark else StatusFreshContentLight
+    }
+
+    Surface(
+        color = badgeBg,
+        shape = CircleShape,
+    ) {
+        Text(
+            text = formatTtlRemaining(
+                remainingSeconds = remainingSeconds,
+                isExpired = isExpired,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = badgeFg,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
 private fun ConversionResultCard(
-    state: FxUiState,
+    baseCurrency: String,
+    quoteCurrency: String,
+    convertedAmount: String,
+    appliedRate: String?,
+    inverseRate: String?,
+    referenceDate: String?,
+    fetchedAtSeconds: Long?,
+    cacheStatus: CacheStatus?,
+    isLoading: Boolean,
+    isRefreshing: Boolean,
+    warningMessage: String?,
     onManualRefresh: () -> Unit,
 ) {
-    val quoteInfo = remember(state.quoteCurrency) {
-        SupportedCurrencies.findByCode(state.quoteCurrency)
+    val quoteInfo = remember(quoteCurrency) {
+        SupportedCurrencies.findByCode(quoteCurrency)
     }
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
@@ -654,6 +781,9 @@ private fun ConversionResultCard(
                 secondaryContainer.copy(alpha = 0.55f),
             )
         )
+    }
+    val lastSyncText = remember(fetchedAtSeconds) {
+        fetchedAtSeconds?.let(::formatTimestamp) ?: "—"
     }
 
     Surface(
@@ -681,10 +811,10 @@ private fun ConversionResultCard(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
 
-                StatusBadge(status = state.cacheStatus, isLoading = state.isLoading)
+                StatusBadge(status = cacheStatus, isLoading = isLoading)
             }
 
-            if (state.isLoading && state.appliedRate == null) {
+            if (isLoading && appliedRate == null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -702,9 +832,9 @@ private fun ConversionResultCard(
                 }
             } else {
                 val formattedValue = if (quoteInfo.symbol != null) {
-                    "${quoteInfo.symbol} ${state.convertedAmount}"
+                    "${quoteInfo.symbol} $convertedAmount"
                 } else {
-                    state.convertedAmount
+                    convertedAmount
                 }
 
                 Row(
@@ -722,7 +852,7 @@ private fun ConversionResultCard(
                             .testTag("converted_amount_text"),
                     )
                     Text(
-                        text = state.quoteCurrency,
+                        text = quoteCurrency,
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = JetBrainsMonoFamily,
                         color = MaterialTheme.colorScheme.primary,
@@ -737,51 +867,53 @@ private fun ConversionResultCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
             )
 
-            // Rate, inverse rate & API date metadata
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 MetricRow(
                     label = stringResource(R.string.label_applied_rate),
-                    value = state.appliedRate?.let {
-                        "1 ${state.baseCurrency} = $it ${state.quoteCurrency}"
+                    value = appliedRate?.let {
+                        "1 $baseCurrency = $it $quoteCurrency"
                     } ?: "—",
                     testTag = "applied_rate_text",
                 )
                 MetricRow(
                     label = stringResource(R.string.label_inverse_rate),
-                    value = state.inverseRate?.let {
-                        "1 ${state.quoteCurrency} = $it ${state.baseCurrency}"
+                    value = inverseRate?.let {
+                        "1 $quoteCurrency = $it $baseCurrency"
                     } ?: "—",
                     testTag = "inverse_rate_text",
                 )
                 MetricRow(
                     label = stringResource(R.string.label_reference_date),
-                    value = state.referenceDate ?: "—",
+                    value = referenceDate ?: "—",
                     testTag = "reference_date_text",
                 )
                 MetricRow(
                     label = stringResource(R.string.label_last_sync),
-                    value = state.fetchedAtSeconds?.let(::formatTimestamp) ?: "—",
+                    value = lastSyncText,
                     testTag = "last_sync_text",
                 )
             }
 
-            if (state.cacheStatus == CacheStatus.OFFLINE_STALE) {
+            if (cacheStatus == CacheStatus.OFFLINE_STALE) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                     shape = MaterialTheme.shapes.small,
+                    enabled = !isRefreshing,
                     onClick = onManualRefresh,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_retry_banner"),
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "Modo sin conexión: mostrando la última tasa guardada (fecha API: ${state.referenceDate ?: "N/D"}). Toca para reintentar.",
+                            text = stringResource(R.string.offline_banner_message, referenceDate ?: "N/D"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        state.warningMessage?.let { warning ->
+                        warningMessage?.let { warning ->
                             Text(
                                 text = warning,
                                 style = MaterialTheme.typography.labelSmall,
@@ -827,7 +959,7 @@ private fun StatusBadge(status: CacheStatus?, isLoading: Boolean) {
     val isDark = isSystemInDarkTheme()
     val (label, icon, bg, fg) = when {
         isLoading && status == null -> Quad(
-            "Cargando",
+            stringResource(R.string.status_loading_short),
             Icons.Rounded.Cached,
             MaterialTheme.colorScheme.surface,
             MaterialTheme.colorScheme.onSurface,
@@ -967,22 +1099,29 @@ private data class Quad(
 
 private val QUICK_AMOUNTS = listOf("1", "50", "100", "500", "1000")
 
-private val timestampFormatter: ThreadLocal<SimpleDateFormat> = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
-}
+private val timestampFormatter: ThreadLocal<Pair<Locale, SimpleDateFormat>> = ThreadLocal()
 
 private fun formatTimestamp(epochSeconds: Long): String {
-    val formatter = timestampFormatter.get() ?: SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
+    val currentLocale = Locale.getDefault()
+    val cached = timestampFormatter.get()
+    val formatter = if (cached != null && cached.first == currentLocale) {
+        cached.second
+    } else {
+        SimpleDateFormat("dd/MM HH:mm", currentLocale).also {
+            timestampFormatter.set(currentLocale to it)
+        }
+    }
     return formatter.format(Date(epochSeconds * 1000L))
 }
 
+@Composable
 private fun formatTtlRemaining(remainingSeconds: Long, isExpired: Boolean): String {
-    if (isExpired || remainingSeconds <= 0L) return "TTL vencido"
+    if (isExpired || remainingSeconds <= 0L) return stringResource(R.string.ttl_expired)
     val mins = remainingSeconds / 60L
     val secs = remainingSeconds % 60L
     return if (mins > 0L) {
-        "Vence en ${mins}m ${secs}s"
+        stringResource(R.string.ttl_remaining_mins_secs, mins, secs)
     } else {
-        "Vence en ${secs}s"
+        stringResource(R.string.ttl_remaining_secs, secs)
     }
 }

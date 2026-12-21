@@ -21,3 +21,4 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+# Mantener `panic = "unwind"` (valor por defecto): `jni_bridge.rs` usa `catch_unwind` en la frontera FFI.

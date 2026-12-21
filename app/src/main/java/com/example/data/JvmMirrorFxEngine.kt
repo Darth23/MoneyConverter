@@ -8,12 +8,16 @@ import com.example.model.FxLoadResult
 import com.example.model.RecalculationResult
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
+import kotlinx.coroutines.Dispatchers
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
 import okio.BufferedSource
+import okio.buffer
+import okio.source
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.MathContext
@@ -21,6 +25,7 @@ import java.math.RoundingMode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 
 data class RawRateResponse(
     val date: String,
@@ -58,8 +63,9 @@ class OkHttpFrankfurterV2Fetcher(
                 if (!response.isSuccessful) {
                     throw FxHttpException(response.code)
                 }
-                val body = response.body?.string()
+                val rawBody = response.body
                     ?: throw FxParseException("Respuesta vacía de Frankfurter v2")
+                val body = readBoundedUtf8(rawBody.source(), MAX_RESPONSE_BYTES)
                 try {
                     parseFrankfurterV2Json(body)
                 } catch (e: Exception) {
@@ -73,17 +79,49 @@ class OkHttpFrankfurterV2Fetcher(
 
     override fun cancelAll() {
         val snapshot = activeCalls.toList()
-        for (call in snapshot) {
-            call.cancel()
+        if (snapshot.isEmpty()) return
+        // Capturar las llamadas activas antes del dispatch evita cancelar una petición nueva iniciada justo después.
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            for (call in snapshot) {
+                call.cancel()
+            }
         }
     }
 
     companion object {
+        const val MAX_RESPONSE_BYTES: Int = 64 * 1024
+        private const val MAX_RATE_STRING_LENGTH: Int = 64
+        private const val READ_CHUNK_BYTES: Long = 8_192L
+        internal val MIN_RATE: BigDecimal = BigDecimal("1e-12")
+        internal val MAX_RATE: BigDecimal = BigDecimal("1e12")
+
         val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
+        }
+
+        internal fun readBoundedUtf8(
+            source: BufferedSource,
+            maxBytes: Int = MAX_RESPONSE_BYTES,
+        ): String {
+            val buffer = Buffer()
+            val limitPlusOne = maxBytes.toLong() + 1L
+            while (buffer.size < limitPlusOne) {
+                val toRead = minOf(READ_CHUNK_BYTES, limitPlusOne - buffer.size)
+                val read = source.read(buffer, toRead)
+                if (read == -1L) break
+            }
+            if (buffer.size > maxBytes.toLong()) {
+                throw FxParseException("La respuesta de Frankfurter v2 excede el límite de ${maxBytes / 1024} KB")
+            }
+            if (buffer.size == 0L) {
+                throw FxParseException("Respuesta vacía de Frankfurter v2")
+            }
+            return buffer.readUtf8()
         }
 
         fun parseFrankfurterV2Json(jsonBody: String): RawRateResponse {
@@ -107,15 +145,20 @@ class OkHttpFrankfurterV2Fetcher(
             }
             reader.endObject()
 
-            val rate = BigDecimal(requireNotNull(rateStr) { "Falta campo rate" })
-            require(rate > BigDecimal.ZERO) { "La tasa debe ser positiva" }
+            val rawRate = requireNotNull(rateStr) { "Falta campo rate" }.trim()
+            require(rawRate.length <= MAX_RATE_STRING_LENGTH) { "Tasa excede la longitud máxima permitida" }
+            val rate = BigDecimal(rawRate)
+            require(JvmMirrorFxEngine.isValidRate(rate)) { "La tasa está fuera del rango válido" }
             val parsedBase = requireNotNull(base) { "Falta campo base" }
             val parsedQuote = requireNotNull(quote) { "Falta campo quote" }
             require(JvmMirrorFxEngine.isValidCurrencyCode(parsedBase)) { "Divisa base inválida" }
             require(JvmMirrorFxEngine.isValidCurrencyCode(parsedQuote)) { "Divisa destino inválida" }
 
+            val rawDate = requireNotNull(date) { "Falta campo date" }
+            require(JvmMirrorFxEngine.isValidReferenceDate(rawDate)) { "Fecha de referencia inválida" }
+
             return RawRateResponse(
-                date = requireNotNull(date) { "Falta campo date" },
+                date = rawDate.trim(),
                 base = parsedBase,
                 quote = parsedQuote,
                 rate = rate,
@@ -181,8 +224,7 @@ class JvmMirrorFxEngine(
             val cacheMap = loadCacheMapLocked()
             val existing = cacheMap[pairKey]
             if (!forceRefresh && existing != null) {
-                val age = (nowSecs - existing.fetchedAt).coerceAtLeast(0L)
-                if (age < TTL_SECONDS) {
+                if (!CurrencyEngine.isCacheEntryExpired(existing.fetchedAt, nowSecs)) {
                     return FxLoadResult.Success(
                         buildResult(
                             base = existing.base,
@@ -204,11 +246,30 @@ class JvmMirrorFxEngine(
         val networkResult = fetcher.fetch(baseCode, quoteCode)
         return networkResult.fold(
             onSuccess = { fresh ->
+                if (fresh.base != baseCode || fresh.quote != quoteCode) {
+                    return FxLoadResult.Error(
+                        "PARSE_ERROR",
+                        "La respuesta de Frankfurter v2 no coincide con el par solicitado ($baseCode/$quoteCode)."
+                    )
+                }
+                if (!isValidRate(fresh.rate)) {
+                    return FxLoadResult.Error(
+                        "PARSE_ERROR",
+                        "La tasa recibida para $baseCode/$quoteCode está fuera de rango."
+                    )
+                }
+                if (!isValidReferenceDate(fresh.date)) {
+                    return FxLoadResult.Error(
+                        "PARSE_ERROR",
+                        "La fecha de referencia recibida para $baseCode/$quoteCode es inválida."
+                    )
+                }
+                val validDate = fresh.date.trim()
                 val updated = CachedEntry(
                     base = fresh.base,
                     quote = fresh.quote,
                     rate = fresh.rate,
-                    date = fresh.date,
+                    date = validDate,
                     fetchedAt = nowSecs,
                 )
                 try {
@@ -273,8 +334,13 @@ class JvmMirrorFxEngine(
     }
 
     override fun convertWithRate(amountInput: String, rateStr: String): RecalculationResult {
-        val rate = runCatching { BigDecimal(rateStr.trim()) }.getOrNull()
-        if (rate == null || rate <= BigDecimal.ZERO) {
+        val trimmedRate = rateStr.trim()
+        val rate = if (trimmedRate.length <= 64) {
+            runCatching { BigDecimal(trimmedRate) }.getOrNull()
+        } else {
+            null
+        }
+        if (rate == null || !isValidRate(rate)) {
             return RecalculationResult(
                 ok = false,
                 normalizedAmount = "0",
@@ -306,8 +372,8 @@ class JvmMirrorFxEngine(
         val map = synchronized(CACHE_LOCK) { loadCacheMapLocked() }
         return map.entries
             .map { (pairKey, entry) ->
-                val age = (nowSecs - entry.fetchedAt).coerceAtLeast(0L)
-                val remaining = (TTL_SECONDS - age).coerceAtLeast(0L)
+                val expired = CurrencyEngine.isCacheEntryExpired(entry.fetchedAt, nowSecs)
+                val remaining = CurrencyEngine.ttlRemainingSeconds(entry.fetchedAt, nowSecs)
                 CachedRateSummary(
                     pairKey = pairKey,
                     base = entry.base,
@@ -318,7 +384,7 @@ class JvmMirrorFxEngine(
                     date = entry.date,
                     fetchedAtSeconds = entry.fetchedAt,
                     ttlRemainingSeconds = remaining,
-                    isExpired = age >= TTL_SECONDS,
+                    isExpired = expired,
                 )
             }
             .sortedByDescending { it.fetchedAtSeconds }
@@ -337,14 +403,21 @@ class JvmMirrorFxEngine(
         val converted = amount.multiply(rate)
             .setScale(2, RoundingMode.HALF_UP)
             .toPlainString()
-        val inverse = BigDecimal.ONE
-            .divide(rate, MathContext(12, RoundingMode.HALF_UP))
-            .setScale(6, RoundingMode.HALF_UP)
-            .stripTrailingZeros()
-            .toPlainString()
-        val cleanRate = rate.setScale(6, RoundingMode.HALF_UP)
-            .stripTrailingZeros()
-            .toPlainString()
+        val rawInverse = BigDecimal.ONE
+            .divide(rate, MathContext(16, RoundingMode.HALF_UP))
+        val roundedInverse6 = rawInverse.setScale(6, RoundingMode.HALF_UP)
+        val inverse = (if (roundedInverse6.compareTo(BigDecimal.ZERO) != 0) {
+            roundedInverse6
+        } else {
+            rawInverse.setScale(12, RoundingMode.HALF_UP)
+        }).stripTrailingZeros().toPlainString()
+
+        val roundedRate6 = rate.setScale(6, RoundingMode.HALF_UP)
+        val cleanRate = (if (roundedRate6.compareTo(BigDecimal.ZERO) != 0 || rate.compareTo(BigDecimal.ZERO) == 0) {
+            roundedRate6
+        } else {
+            rate.setScale(12, RoundingMode.HALF_UP)
+        }).stripTrailingZeros().toPlainString()
 
         return FxConversionResult(
             base = base,
@@ -375,36 +448,15 @@ class JvmMirrorFxEngine(
             return snapshot.entries.toMutableMap()
         }
 
+        cleanupStaleTempFiles()
         val parsed = runCatching {
-            val source: BufferedSource = Buffer().writeUtf8(cacheFile.readText())
-            val reader = JsonReader.of(source)
-            val map = mutableMapOf<String, CachedEntry>()
-            reader.beginObject()
-            while (reader.hasNext()) {
-                val key = reader.nextName()
-                var base = ""
-                var quote = ""
-                var rate = BigDecimal.ZERO
-                var date = ""
-                var fetchedAt = 0L
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    when (reader.nextName()) {
-                        "base" -> base = reader.nextString()
-                        "quote" -> quote = reader.nextString()
-                        "rate" -> rate = BigDecimal(reader.nextString())
-                        "date" -> date = reader.nextString()
-                        "fetched_at" -> fetchedAt = reader.nextLong()
-                        else -> reader.skipValue()
-                    }
-                }
-                reader.endObject()
-                if (isValidCurrencyCode(base) && isValidCurrencyCode(quote) && rate > BigDecimal.ZERO) {
-                    map[key] = CachedEntry(base, quote, rate, date, fetchedAt)
-                }
+            if (length > MAX_CACHE_FILE_BYTES.toLong()) {
+                return@runCatching mutableMapOf<String, CachedEntry>()
             }
-            reader.endObject()
-            map
+            val content = cacheFile.source().buffer().use { buffered ->
+                OkHttpFrankfurterV2Fetcher.readBoundedUtf8(buffered, MAX_CACHE_FILE_BYTES)
+            }
+            parseCacheEntriesLenient(content)
         }.getOrElse { mutableMapOf() }
 
         memoryCache[cacheKey] = MemorySnapshot(
@@ -419,6 +471,7 @@ class JvmMirrorFxEngine(
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             throw IOException("No se pudo crear directorio de caché")
         }
+        cleanupStaleTempFiles()
 
         val buffer = Buffer()
         val writer = JsonWriter.of(buffer)
@@ -440,7 +493,11 @@ class JvmMirrorFxEngine(
         val seq = tempFileSeq.incrementAndGet()
         val tmpFile = File(cacheDir, "fx_rates_cache.$seq.tmp")
         try {
-            tmpFile.writeText(jsonText)
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(jsonText.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                fos.fd.sync()
+            }
             if (!tmpFile.renameTo(cacheFile)) {
                 throw IOException("No se pudo reemplazar el archivo de caché de forma atómica")
             }
@@ -454,6 +511,18 @@ class JvmMirrorFxEngine(
             length = cacheFile.length(),
             entries = map.toMap(),
         )
+    }
+
+    private fun cleanupStaleTempFiles() {
+        val nowMs = System.currentTimeMillis()
+        val files = cacheDir.listFiles { _, name ->
+            name.startsWith("fx_rates_cache.") && name.endsWith(".tmp")
+        } ?: return
+        for (file in files) {
+            if (nowMs - file.lastModified() >= STALE_TMP_AGE_MS) {
+                file.delete()
+            }
+        }
     }
 
     private fun isOfflineOrTransientError(error: Throwable): Boolean = when (error) {
@@ -478,17 +547,85 @@ class JvmMirrorFxEngine(
     )
 
     companion object {
-        const val TTL_SECONDS: Long = 3600L
+        const val MAX_CACHE_FILE_BYTES: Int = 512 * 1024
+        private const val STALE_TMP_AGE_MS: Long = 300_000L
         private val CACHE_LOCK = Any()
         private val tempFileSeq = AtomicLong(0L)
         private val memoryCache = ConcurrentHashMap<String, MemorySnapshot>()
 
+        private fun parseCacheEntriesLenient(content: String): MutableMap<String, CachedEntry> {
+            val map = mutableMapOf<String, CachedEntry>()
+            val reader = JsonReader.of(Buffer().writeUtf8(content))
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val key = reader.nextName()
+                val entry = runCatching {
+                    reader.peekJson().use { entryReader ->
+                        var base = ""
+                        var quote = ""
+                        var rateStr = ""
+                        var date = ""
+                        var fetchedAt = -1L
+                        entryReader.beginObject()
+                        while (entryReader.hasNext()) {
+                            when (entryReader.nextName()) {
+                                "base" -> base = entryReader.nextString().trim().uppercase()
+                                "quote" -> quote = entryReader.nextString().trim().uppercase()
+                                "rate" -> rateStr = entryReader.nextString().trim()
+                                "date" -> date = entryReader.nextString()
+                                "fetched_at" -> fetchedAt = entryReader.nextLong()
+                                else -> entryReader.skipValue()
+                            }
+                        }
+                        entryReader.endObject()
+                        if (rateStr.length > 64 || !isValidCurrencyCode(base) || !isValidCurrencyCode(quote)) {
+                            return@runCatching null
+                        }
+                        if (key != "${base}_${quote}" || fetchedAt < 0L || !isValidReferenceDate(date)) {
+                            return@runCatching null
+                        }
+                        val trimmedDate = date.trim()
+                        val rate = BigDecimal(rateStr)
+                        if (!isValidRate(rate)) return@runCatching null
+                        CachedEntry(base, quote, rate, trimmedDate, fetchedAt)
+                    }
+                }.getOrNull()
+                reader.skipValue()
+                if (entry != null) {
+                    map[key] = entry
+                }
+            }
+            reader.endObject()
+            return map
+        }
+
+        private const val MAX_DATE_LENGTH: Int = 32
+
         fun isValidCurrencyCode(code: String): Boolean =
             code.length == 3 && code.all { it in 'A'..'Z' }
 
-        private fun isValidThousandsGrouping(input: String, sep: Char): Boolean {
+        fun isValidReferenceDate(date: String): Boolean {
+            if (date.any { it.isISOControl() }) return false
+            val trimmed = date.trim()
+            return trimmed.isNotEmpty() && trimmed.length <= MAX_DATE_LENGTH
+        }
+
+        fun isValidRate(rate: BigDecimal): Boolean {
+            if (rate.signum() <= 0) return false
+            // Validar magnitud antes de compareTo/stripTrailingZeros evita consumo excesivo con exponentes extremos
+            val orderOfMagnitude = rate.precision().toLong() - rate.scale().toLong() - 1L
+            if (orderOfMagnitude !in -12L..12L) return false
+            if (rate.compareTo(OkHttpFrankfurterV2Fetcher.MIN_RATE) < 0 ||
+                rate.compareTo(OkHttpFrankfurterV2Fetcher.MAX_RATE) > 0
+            ) {
+                return false
+            }
+            return rate.stripTrailingZeros().scale() <= 18
+        }
+
+        private fun isValidThousandsGrouping(input: String, sep: Char, minGroups: Int = 2): Boolean {
             val parts = input.split(sep)
-            if (parts.size < 3) return false
+            if (parts.size < minGroups + 1) return false
             val first = parts[0]
             if (first.isEmpty() || first.length > 3 || first.any { !it.isDigit() }) return false
             return parts.drop(1).all { it.length == 3 && it.all { ch -> ch.isDigit() } }
@@ -507,11 +644,11 @@ class JvmMirrorFxEngine(
 
             val hasDot = '.' in trimmed
             val hasComma = ',' in trimmed
-            val normalized = when {
+            var normalized = when {
                 !hasDot && !hasComma -> trimmed
                 hasDot && !hasComma -> {
                     if (trimmed.count { it == '.' } > 1) {
-                        if (isValidThousandsGrouping(trimmed, '.')) {
+                        if (isValidThousandsGrouping(trimmed, '.', minGroups = 2)) {
                             trimmed.replace(".", "")
                         } else {
                             return null
@@ -522,7 +659,7 @@ class JvmMirrorFxEngine(
                 }
                 !hasDot && hasComma -> {
                     if (trimmed.count { it == ',' } > 1) {
-                        if (isValidThousandsGrouping(trimmed, ',')) {
+                        if (isValidThousandsGrouping(trimmed, ',', minGroups = 2)) {
                             trimmed.replace(",", "")
                         } else {
                             return null
@@ -534,12 +671,25 @@ class JvmMirrorFxEngine(
                 else -> {
                     val lastDot = trimmed.lastIndexOf('.')
                     val lastComma = trimmed.lastIndexOf(',')
-                    if (lastComma > lastDot) {
-                        trimmed.replace(".", "").replace(',', '.')
+                    val (decIdx, thousandsSep) = if (lastComma > lastDot) {
+                        lastComma to '.'
                     } else {
-                        trimmed.replace(",", "")
+                        lastDot to ','
                     }
+                    val intPart = trimmed.substring(0, decIdx)
+                    val fracPart = trimmed.substring(decIdx + 1)
+                    if (!isValidThousandsGrouping(intPart, thousandsSep, minGroups = 1) ||
+                        fracPart.any { !it.isDigit() }
+                    ) {
+                        return null
+                    }
+                    val cleanInt = intPart.replace(thousandsSep.toString(), "")
+                    if (fracPart.isEmpty()) cleanInt else "$cleanInt.$fracPart"
                 }
+            }
+
+            if (normalized.endsWith('.') && normalized.length > 1) {
+                normalized = normalized.dropLast(1)
             }
 
             if (normalized == ".") return BigDecimal.ZERO

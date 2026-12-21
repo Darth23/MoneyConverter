@@ -30,4 +30,13 @@
     <string name="cache_modal_subtitle">TTL de 1 hora (3600 s) por par base_quote</string>
     <string name="cache_modal_empty">Todavía no hay tasas guardadas en caché.</string>
     <string name="cache_modal_close">Cerrar</string>
+    <string name="cache_entry_saved">Guardado: %1$s</string>
+    <string name="supporting_amount_input">Acepta coma (1250,50) o punto decimal (1250.50)</string>
+    <string name="cd_clear_amount">Limpiar monto</string>
+    <string name="status_loading_short">Cargando</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="offline_banner_message">Modo sin conexión: mostrando la última tasa guardada (fecha API: %1$s). Toca para reintentar.</string>
+    <string name="ttl_expired">TTL vencido</string>
+    <string name="ttl_remaining_mins_secs">Vence en %1$dm %2$ds</string>
+    <string name="ttl_remaining_secs">Vence en %1$ds</string>
 </resources>

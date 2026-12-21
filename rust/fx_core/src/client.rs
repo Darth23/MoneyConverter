@@ -1,14 +1,15 @@
-use std::str::FromStr;
+use std::io::Read;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
-use crate::decimal::validate_currency_code;
+use crate::decimal::{parse_rate_decimal, validate_currency_code, validate_reference_date};
 use crate::error::FxError;
 
 const FRANKFURTER_V2_BASE_URL: &str = "https://api.frankfurter.dev/v2";
+const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiRateResponse {
@@ -41,6 +42,7 @@ impl FrankfurterClient {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(12))
+            .redirects(0)
             .user_agent("DivisaFX-Android-RustCore/1.0")
             .build();
         Self { agent }
@@ -59,7 +61,7 @@ impl FrankfurterClient {
 
         if base_code == quote_code {
             return Ok(ApiRateResponse {
-                date: "hoy".to_string(),
+                date: "1:1".to_string(),
                 base: base_code,
                 quote: quote_code,
                 rate: Decimal::ONE,
@@ -73,11 +75,31 @@ impl FrankfurterClient {
             Err(ureq::Error::Transport(err)) => return Err(FxError::Network(err.to_string())),
         };
 
-        let body = response
-            .into_string()
+        let mut buf = Vec::new();
+        response
+            .into_reader()
+            .take(MAX_RESPONSE_BYTES + 1)
+            .read_to_end(&mut buf)
             .map_err(|e| FxError::Network(format!("Error leyendo respuesta HTTP: {e}")))?;
 
-        parse_frankfurter_v2_json(&body)
+        if buf.len() as u64 > MAX_RESPONSE_BYTES {
+            return Err(FxError::Parse(format!(
+                "Respuesta HTTP excede el límite de {MAX_RESPONSE_BYTES} bytes"
+            )));
+        }
+
+        let body = String::from_utf8(buf)
+            .map_err(|e| FxError::Parse(format!("Respuesta HTTP no es UTF-8 válido: {e}")))?;
+
+        let parsed = parse_frankfurter_v2_json(&body)?;
+        if parsed.base != base_code || parsed.quote != quote_code {
+            return Err(FxError::Parse(format!(
+                "Par inesperado en respuesta API: se pidió {base_code}/{quote_code} y llegó {}/{}",
+                parsed.base, parsed.quote
+            )));
+        }
+
+        Ok(parsed)
     }
 }
 
@@ -86,16 +108,10 @@ pub fn parse_frankfurter_v2_json(json_str: &str) -> Result<ApiRateResponse, FxEr
         .map_err(|e| FxError::Parse(format!("JSON inválido de Frankfurter v2: {e}")))?;
 
     // Con feature `arbitrary_precision` en serde_json, `as_str()` devuelve la representación textual exacta
-    let rate_str = raw.rate.as_str();
-    let rate = Decimal::from_str(rate_str)
-        .map_err(|e| FxError::Parse(format!("Tasa decimal inválida '{rate_str}': {e}")))?;
-
-    if rate <= Decimal::ZERO {
-        return Err(FxError::Parse("La tasa devuelta debe ser positiva".to_string()));
-    }
+    let rate = parse_rate_decimal(raw.rate.as_str())?;
 
     Ok(ApiRateResponse {
-        date: raw.date,
+        date: validate_reference_date(&raw.date)?,
         base: validate_currency_code(&raw.base)?,
         quote: validate_currency_code(&raw.quote)?,
         rate,

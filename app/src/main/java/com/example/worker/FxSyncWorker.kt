@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.data.FxRepository
+import com.example.model.CacheStatus
 import com.example.model.FxLoadResult
 import java.util.concurrent.TimeUnit
 
@@ -20,11 +21,36 @@ class FxSyncWorker(
     override suspend fun doWork(): Result {
         val repository = FxRepository(applicationContext)
         val (base, quote) = repository.getSavedPair()
+        val pairKey = "${base.uppercase()}_${quote.uppercase()}"
+        val existing = repository.getCachedRatesSnapshot().firstOrNull { it.pairKey == pairKey }
+        val nearExpiry = existing != null && existing.ttlRemainingSeconds in 1L..EARLY_REFRESH_WINDOW_SECS
 
-        return when (repository.fetchOrReadRate(base, quote, "1", forceRefresh = true)) {
-            is FxLoadResult.Success -> Result.success()
-            is FxLoadResult.Error -> Result.retry()
+        return when (val res = repository.fetchOrReadRate(base, quote, "0", forceRefresh = nearExpiry)) {
+            is FxLoadResult.Success -> {
+                if (res.data.status == CacheStatus.OFFLINE_STALE) {
+                    Result.retry()
+                } else {
+                    Result.success()
+                }
+            }
+            is FxLoadResult.Error -> {
+                if (res.code in TRANSIENT_ERROR_CODES) {
+                    Result.retry()
+                } else {
+                    Result.failure()
+                }
+            }
         }
+    }
+
+    companion object {
+        private const val EARLY_REFRESH_WINDOW_SECS = 300L
+        private val TRANSIENT_ERROR_CODES = setOf(
+            "NETWORK_ERROR",
+            "NO_OFFLINE_CACHE",
+            "STORAGE_ERROR",
+            "JNI_CALL",
+        )
     }
 }
 

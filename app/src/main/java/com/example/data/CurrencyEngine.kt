@@ -33,6 +33,24 @@ interface CurrencyEngine {
     ): List<CachedRateSummary>
 
     fun cancelInFlight() {}
+
+    companion object {
+        const val TTL_SECONDS: Long = 3600L
+        const val CLOCK_SKEW_TOLERANCE_SECS: Long = 60L
+
+        fun isCacheEntryExpired(fetchedAtSecs: Long, nowSecs: Long): Boolean {
+            if (nowSecs >= 0L && fetchedAtSecs > nowSecs && fetchedAtSecs - nowSecs > CLOCK_SKEW_TOLERANCE_SECS) {
+                return true
+            }
+            return (nowSecs - fetchedAtSecs) >= TTL_SECONDS
+        }
+
+        fun ttlRemainingSeconds(fetchedAtSecs: Long, nowSecs: Long): Long {
+            if (isCacheEntryExpired(fetchedAtSecs, nowSecs)) return 0L
+            val age = (nowSecs - fetchedAtSecs).coerceAtLeast(0L)
+            return (TTL_SECONDS - age).coerceAtLeast(0L)
+        }
+    }
 }
 
 object CurrencyEngineProvider {

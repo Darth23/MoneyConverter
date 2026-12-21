@@ -8,13 +8,17 @@ use std::time::SystemTime;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use std::io::Read;
 use crate::client::FrankfurterClient;
-use crate::decimal::validate_currency_code;
+use crate::decimal::{validate_currency_code, validate_rate_bounds, validate_reference_date};
 use crate::error::FxError;
 
 /// TTL estricto de 1 hora (3600 segundos) para respetar la política de uso justo.
 pub const CACHE_TTL_SECONDS: u64 = 3600;
+const CLOCK_SKEW_TOLERANCE_SECS: u64 = 60;
 const CACHE_FILENAME: &str = "fx_rates_cache.json";
+const MAX_CACHE_FILE_BYTES: u64 = 512 * 1024;
+const STALE_TMP_AGE_SECS: u64 = 300;
 
 static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -62,6 +66,97 @@ fn is_offline_or_transient_error(err: &FxError) -> bool {
     }
 }
 
+fn read_cache_file_bounded(cache_path: &Path) -> Option<String> {
+    let file = fs::File::open(cache_path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_CACHE_FILE_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_CACHE_FILE_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+fn is_entry_expired(fetched_at: u64, now_secs: u64) -> bool {
+    if fetched_at > now_secs.saturating_add(CLOCK_SKEW_TOLERANCE_SECS) {
+        return true;
+    }
+    now_secs.saturating_sub(fetched_at) >= CACHE_TTL_SECONDS
+}
+
+fn ttl_remaining_seconds(fetched_at: u64, now_secs: u64) -> u64 {
+    if is_entry_expired(fetched_at, now_secs) {
+        return 0;
+    }
+    CACHE_TTL_SECONDS.saturating_sub(now_secs.saturating_sub(fetched_at))
+}
+
+fn parse_cache_entries_lenient(content: &str) -> HashMap<String, CachedRateEntry> {
+    let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(content) else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::new();
+    for (key, value) in obj {
+        let Ok(entry) = serde_json::from_value::<CachedRateEntry>(value) else {
+            continue;
+        };
+        let Ok(base) = validate_currency_code(&entry.base) else {
+            continue;
+        };
+        let Ok(quote) = validate_currency_code(&entry.quote) else {
+            continue;
+        };
+        if key != format!("{base}_{quote}") {
+            continue;
+        }
+        let Ok(date) = validate_reference_date(&entry.date) else {
+            continue;
+        };
+        if validate_rate_bounds(entry.rate).is_err() {
+            continue;
+        }
+        map.insert(
+            key,
+            CachedRateEntry {
+                base,
+                quote,
+                rate: entry.rate,
+                date,
+                fetched_at: entry.fetched_at,
+            },
+        );
+    }
+    map
+}
+
+fn cleanup_stale_tmp_files(cache_path: &Path) {
+    let Some(parent) = cache_path.parent() else {
+        return;
+    };
+    let Ok(dir_entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for item in dir_entries.flatten() {
+        let name = item.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("fx_rates_cache.") || !name_str.ends_with(".tmp") {
+            continue;
+        }
+        let is_stale = item
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|mtime| now.duration_since(mtime).ok())
+            .map(|age| age.as_secs() >= STALE_TMP_AGE_SECS)
+            .unwrap_or(false);
+        if is_stale {
+            let _ = fs::remove_file(item.path());
+        }
+    }
+}
+
 fn read_cache_map_locked(
     cache_path: &Path,
     mem_caches: &mut HashMap<PathBuf, MemoryCacheSnapshot>,
@@ -80,9 +175,9 @@ fn read_cache_map_locked(
         }
     }
 
-    let entries = fs::read_to_string(cache_path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<HashMap<String, CachedRateEntry>>(&content).ok())
+    cleanup_stale_tmp_files(cache_path);
+    let entries = read_cache_file_bounded(cache_path)
+        .map(|content| parse_cache_entries_lenient(&content))
         .unwrap_or_default();
 
     mem_caches.insert(
@@ -106,6 +201,7 @@ fn write_cache_map_locked(
         fs::create_dir_all(parent)
             .map_err(|e| FxError::Storage(format!("No se pudo crear directorio de caché: {e}")))?;
     }
+    cleanup_stale_tmp_files(cache_path);
 
     let serialized = serde_json::to_string(map)
         .map_err(|e| FxError::Parse(format!("Error serializando caché: {e}")))?;
@@ -114,7 +210,14 @@ fn write_cache_map_locked(
     let tmp_name = format!("{CACHE_FILENAME}.{}.{seq}.tmp", std::process::id());
     let tmp_path = cache_path.with_file_name(tmp_name);
 
-    if let Err(e) = fs::write(&tmp_path, serialized.as_bytes()) {
+    let write_res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(serialized.as_bytes())?;
+        file.sync_all()
+    })();
+
+    if let Err(e) = write_res {
         let _ = fs::remove_file(&tmp_path);
         return Err(FxError::Storage(format!("Error escribiendo caché temporal: {e}")));
     }
@@ -148,13 +251,37 @@ where
     fetcher: &'a F,
 }
 
+fn canonical_cache_path(cache_dir: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(cache_dir) {
+        return canon.join(CACHE_FILENAME);
+    }
+    // Si el directorio aún no existe, canonicalizar el ancestro más cercano evita
+    // que `mem_caches` use una clave distinta antes y después de `create_dir_all`.
+    let mut missing = Vec::new();
+    let mut probe = cache_dir;
+    while !probe.exists() {
+        if let Some(name) = probe.file_name() {
+            missing.push(name);
+        }
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent,
+            _ => break,
+        }
+    }
+    let mut resolved = fs::canonicalize(probe).unwrap_or_else(|_| probe.to_path_buf());
+    for part in missing.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved.join(CACHE_FILENAME)
+}
+
 impl<'a, F> RateRepository<'a, F>
 where
     F: Fn(&str, &str) -> Result<crate::client::ApiRateResponse, FxError>,
 {
     pub fn new(cache_dir: &Path, fetcher: &'a F) -> Self {
         Self {
-            cache_path: cache_dir.join(CACHE_FILENAME),
+            cache_path: canonical_cache_path(cache_dir),
             fetcher,
         }
     }
@@ -191,8 +318,7 @@ where
             let existing = cache_map.get(&pair_key).cloned();
             if !force_refresh {
                 if let Some(ref entry) = existing {
-                    let age = now_secs.saturating_sub(entry.fetched_at);
-                    if age < CACHE_TTL_SECONDS {
+                    if !is_entry_expired(entry.fetched_at, now_secs) {
                         return Ok(RateOutcome {
                             entry: entry.clone(),
                             status: CacheStatus::Cached,
@@ -207,11 +333,19 @@ where
         // La petición HTTP ocurre fuera del Mutex para no bloquear lecturas ni otros pares.
         match (self.fetcher)(&base_code, &quote_code) {
             Ok(fresh) => {
+                if fresh.base != base_code || fresh.quote != quote_code {
+                    return Err(FxError::Parse(format!(
+                        "Par inesperado en respuesta: se pidió {base_code}/{quote_code} y llegó {}/{}",
+                        fresh.base, fresh.quote
+                    )));
+                }
+                let valid_date = validate_reference_date(&fresh.date)?;
+                let valid_rate = validate_rate_bounds(fresh.rate)?;
                 let entry = CachedRateEntry {
                     base: fresh.base,
                     quote: fresh.quote,
-                    rate: fresh.rate,
-                    date: fresh.date,
+                    rate: valid_rate,
+                    date: valid_date,
                     fetched_at: now_secs,
                 };
                 let mut guard = cache_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -270,7 +404,7 @@ pub struct CachedRateSummary {
 }
 
 pub fn list_cached_rates(cache_dir: &Path, now_secs: u64) -> Result<Vec<CachedRateSummary>, FxError> {
-    let cache_path = cache_dir.join(CACHE_FILENAME);
+    let cache_path = canonical_cache_path(cache_dir);
     let map = {
         let mut guard = cache_mutex().lock().unwrap_or_else(|e| e.into_inner());
         read_cache_map_locked(&cache_path, &mut guard)
@@ -279,8 +413,8 @@ pub fn list_cached_rates(cache_dir: &Path, now_secs: u64) -> Result<Vec<CachedRa
     let mut items: Vec<CachedRateSummary> = map
         .into_iter()
         .map(|(pair_key, entry)| {
-            let age = now_secs.saturating_sub(entry.fetched_at);
-            let remaining = CACHE_TTL_SECONDS.saturating_sub(age);
+            let expired = is_entry_expired(entry.fetched_at, now_secs);
+            let remaining = ttl_remaining_seconds(entry.fetched_at, now_secs);
             CachedRateSummary {
                 pair_key,
                 base: entry.base,
@@ -289,7 +423,7 @@ pub fn list_cached_rates(cache_dir: &Path, now_secs: u64) -> Result<Vec<CachedRa
                 date: entry.date,
                 fetched_at: entry.fetched_at,
                 ttl_remaining_seconds: remaining,
-                is_expired: age >= CACHE_TTL_SECONDS,
+                is_expired: expired,
             }
         })
         .collect();
@@ -374,5 +508,24 @@ mod tests {
         assert_eq!(http_404, Err(FxError::HttpStatus(404)));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_single_corrupt_entry_and_keeps_valid_ones() {
+        let content = r#"{
+            "EUR_USD": {"base":"EUR","quote":"USD","rate":"1.05","date":"2026-12-15","fetched_at":1000},
+            "GBP_JPY": {"base":"GBP","quote":"JPY","rate":"not-a-number","date":"2026-12-15","fetched_at":1000},
+            "BAD_KEY": {"base":"USD","quote":"MXN","rate":"20.0","date":"2026-12-15","fetched_at":1000}
+        }"#;
+        let parsed = parse_cache_entries_lenient(content);
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed.contains_key("EUR_USD"));
+    }
+
+    #[test]
+    fn expires_entry_when_system_clock_moves_backward() {
+        assert!(!is_entry_expired(1_030, 1_000));
+        assert!(is_entry_expired(1_061, 1_000));
+        assert_eq!(ttl_remaining_seconds(1_061, 1_000), 0);
     }
 }

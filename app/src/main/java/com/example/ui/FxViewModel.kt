@@ -11,7 +11,6 @@ import com.example.model.EngineRuntime
 import com.example.model.FxLoadResult
 import com.example.worker.FxWorkScheduler
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,9 +44,9 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = FxRepository(application)
     private var fetchJob: Job? = null
-    private var cacheTickerJob: Job? = null
+    private var cacheModalJob: Job? = null
     private var activeRequestId: Long = 0L
-    private var lastManualRefreshMs: Long = 0L
+    private var lastManualRefreshMs: Long = -MANUAL_REFRESH_DEBOUNCE_MS
 
     private val _uiState = MutableStateFlow(
         FxUiState(
@@ -153,30 +152,29 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onOpenCacheModal() {
-        _uiState.update { it.copy(showCacheModal = true) }
-        cacheTickerJob?.cancel()
-        cacheTickerJob = viewModelScope.launch {
-            while (isActive) {
-                val snapshot = repository.getCachedRatesSnapshot()
-                _uiState.update { state ->
-                    if (!state.showCacheModal) return@update state
-                    state.copy(cachedRates = snapshot)
-                }
-                delay(CACHE_MODAL_TICK_MS)
+        cacheModalJob?.cancel()
+        cacheModalJob = viewModelScope.launch {
+            val snapshot = repository.getCachedRatesSnapshot()
+            if (!isActive) return@launch
+            _uiState.update {
+                it.copy(
+                    showCacheModal = true,
+                    cachedRates = snapshot,
+                )
             }
         }
     }
 
     fun onDismissCacheModal() {
-        cacheTickerJob?.cancel()
-        cacheTickerJob = null
+        cacheModalJob?.cancel()
+        cacheModalJob = null
         _uiState.update { it.copy(showCacheModal = false) }
     }
 
     override fun onCleared() {
         super.onCleared()
         fetchJob?.cancel()
-        cacheTickerJob?.cancel()
+        cacheModalJob?.cancel()
         repository.cancelInFlight()
     }
 
@@ -195,10 +193,12 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         fetchJob = viewModelScope.launch {
+            // Desacoplamos la descarga de la tasa de la validación del monto pasando "0":
+            // así un monto inválido o incompleto nunca impide refrescar o cambiar de divisa.
             val result = repository.fetchOrReadRate(
                 base = snapshot.baseCurrency,
                 quote = snapshot.quoteCurrency,
-                amountInput = snapshot.amountInput.ifBlank { "0" },
+                amountInput = "0",
                 forceRefresh = forceRefresh,
             )
 
@@ -207,21 +207,22 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
             when (result) {
                 is FxLoadResult.Success -> {
                     val data = result.data
+                    val refreshedCache = if (_uiState.value.showCacheModal) {
+                        repository.getCachedRatesSnapshot()
+                    } else {
+                        null
+                    }
+                    val amountSnapshot = _uiState.value.amountInput
+                    val precomputedRecalc = repository.recalculateWithRate(amountSnapshot, data.rawRate)
                     _uiState.update { state ->
                         if (requestId != activeRequestId) return@update state
-                        val recalc = if (state.amountInput.ifBlank { "0" } == snapshot.amountInput.ifBlank { "0" }) {
-                            null
+                        val recalc = if (state.amountInput == amountSnapshot) {
+                            precomputedRecalc
                         } else {
                             repository.recalculateWithRate(state.amountInput, data.rawRate)
                         }
                         state.copy(
-                            convertedAmount = if (recalc == null) {
-                                data.convertedAmount
-                            } else if (recalc.ok) {
-                                recalc.convertedAmount
-                            } else {
-                                "—"
-                            },
+                            convertedAmount = if (recalc.ok) recalc.convertedAmount else "—",
                             appliedRate = data.rate,
                             rawRate = data.rawRate,
                             inverseRate = data.inverseRate,
@@ -231,9 +232,10 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                             engineRuntime = data.engineRuntime,
                             isLoading = false,
                             isRefreshing = false,
-                            inputError = recalc?.let { r -> if (r.ok) null else r.errorMessage },
+                            inputError = if (recalc.ok) null else recalc.errorMessage,
                             loadError = null,
                             warningMessage = data.warning,
+                            cachedRates = refreshedCache ?: state.cachedRates,
                         )
                     }
                 }
@@ -255,6 +257,5 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private const val MAX_AMOUNT_LENGTH = 18
         private const val MANUAL_REFRESH_DEBOUNCE_MS = 1500L
-        private const val CACHE_MODAL_TICK_MS = 1000L
     }
 }

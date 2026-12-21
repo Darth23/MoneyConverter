@@ -141,7 +141,7 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
         val isNativeLibraryLoaded: Boolean = try {
             System.loadLibrary("fx_core")
             true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (_: LinkageError) {
             false
         } catch (_: SecurityException) {
             false

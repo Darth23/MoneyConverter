@@ -53,9 +53,17 @@ class FxRepository(
     }
 
     fun getSavedPair(): Pair<String, String> {
-        val base = prefs.getString(KEY_BASE, "EUR") ?: "EUR"
-        val quote = prefs.getString(KEY_QUOTE, "USD") ?: "USD"
-        return base to quote
+        val rawBase = prefs.getString(KEY_BASE, "EUR")?.trim()?.uppercase().orEmpty()
+        val rawQuote = prefs.getString(KEY_QUOTE, "USD")?.trim()?.uppercase().orEmpty()
+        return if (
+            JvmMirrorFxEngine.isValidCurrencyCode(rawBase) &&
+            JvmMirrorFxEngine.isValidCurrencyCode(rawQuote) &&
+            rawBase != rawQuote
+        ) {
+            rawBase to rawQuote
+        } else {
+            "EUR" to "USD"
+        }
     }
 
     fun saveActivePair(base: String, quote: String) {
