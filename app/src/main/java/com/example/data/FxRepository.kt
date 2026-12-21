@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class FxRepository(
     context: Context,
@@ -54,8 +55,8 @@ class FxRepository(
     }
 
     fun getSavedPair(): Pair<String, String> {
-        val rawBase = prefs.getString(KEY_BASE, "EUR")?.trim()?.uppercase().orEmpty()
-        val rawQuote = prefs.getString(KEY_QUOTE, "USD")?.trim()?.uppercase().orEmpty()
+        val rawBase = prefs.getString(KEY_BASE, "EUR")?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        val rawQuote = prefs.getString(KEY_QUOTE, "USD")?.trim()?.uppercase(Locale.ROOT).orEmpty()
         return if (
             JvmMirrorFxEngine.isValidCurrencyCode(rawBase) &&
             JvmMirrorFxEngine.isValidCurrencyCode(rawQuote) &&
@@ -69,8 +70,8 @@ class FxRepository(
 
     fun saveActivePair(base: String, quote: String) {
         prefs.edit()
-            .putString(KEY_BASE, base.uppercase())
-            .putString(KEY_QUOTE, quote.uppercase())
+            .putString(KEY_BASE, base.uppercase(Locale.ROOT))
+            .putString(KEY_QUOTE, quote.uppercase(Locale.ROOT))
             .apply()
     }
 

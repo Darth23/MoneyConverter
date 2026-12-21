@@ -22,6 +22,8 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -49,7 +51,7 @@ class OkHttpFrankfurterV2Fetcher(
     private val activeCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
 
     override fun fetch(base: String, quote: String): Result<RawRateResponse> = runCatching {
-        val url = "https://api.frankfurter.dev/v2/rate/${base.uppercase()}/${quote.uppercase()}"
+        val url = "https://api.frankfurter.dev/v2/rate/${base.uppercase(Locale.ROOT)}/${quote.uppercase(Locale.ROOT)}"
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "DivisaFX-Android/1.0")
@@ -65,6 +67,12 @@ class OkHttpFrankfurterV2Fetcher(
                 }
                 val rawBody = response.body
                     ?: throw FxParseException("Respuesta vacía de Frankfurter v2")
+                val declaredLength = rawBody.contentLength()
+                if (declaredLength > MAX_RESPONSE_BYTES.toLong()) {
+                    throw FxParseException(
+                        "La respuesta de Frankfurter v2 excede el límite de ${MAX_RESPONSE_BYTES / 1024} KB"
+                    )
+                }
                 val body = readBoundedUtf8(rawBody.source(), MAX_RESPONSE_BYTES)
                 try {
                     parseFrankfurterV2Json(body)
@@ -136,14 +144,17 @@ class OkHttpFrankfurterV2Fetcher(
             while (reader.hasNext()) {
                 when (reader.nextName()) {
                     "date" -> date = reader.nextString()
-                    "base" -> base = reader.nextString().uppercase()
-                    "quote" -> quote = reader.nextString().uppercase()
+                    "base" -> base = reader.nextString().uppercase(Locale.ROOT)
+                    "quote" -> quote = reader.nextString().uppercase(Locale.ROOT)
                     // nextString() en Moshi lee tokens numéricos como texto exacto sin pasar por Double
                     "rate" -> rateStr = reader.nextString()
                     else -> reader.skipValue()
                 }
             }
             reader.endObject()
+            require(reader.peek() == JsonReader.Token.END_DOCUMENT) {
+                "Contenido JSON inesperado tras el objeto"
+            }
 
             val rawRate = requireNotNull(rateStr) { "Falta campo rate" }.trim()
             require(rawRate.length <= MAX_RATE_STRING_LENGTH) { "Tasa excede la longitud máxima permitida" }
@@ -192,8 +203,8 @@ class JvmMirrorFxEngine(
         forceRefresh: Boolean,
         nowSecs: Long,
     ): FxLoadResult {
-        val baseCode = base.trim().uppercase()
-        val quoteCode = quote.trim().uppercase()
+        val baseCode = base.trim().uppercase(Locale.ROOT)
+        val quoteCode = quote.trim().uppercase(Locale.ROOT)
         if (!isValidCurrencyCode(baseCode) || !isValidCurrencyCode(quoteCode)) {
             return FxLoadResult.Error("INVALID_CURRENCY", "Código de divisa inválido.")
         }
@@ -205,17 +216,15 @@ class JvmMirrorFxEngine(
             )
 
         if (baseCode == quoteCode) {
-            return FxLoadResult.Success(
-                buildResult(
-                    base = baseCode,
-                    quote = quoteCode,
-                    rate = BigDecimal.ONE,
-                    amount = amount,
-                    date = "1:1",
-                    fetchedAt = nowSecs,
-                    status = CacheStatus.UPDATED,
-                    warning = null,
-                )
+            return buildResultOrOverflow(
+                base = baseCode,
+                quote = quoteCode,
+                rate = BigDecimal.ONE,
+                amount = amount,
+                date = "1:1",
+                fetchedAt = nowSecs,
+                status = CacheStatus.UPDATED,
+                warning = null,
             )
         }
 
@@ -225,17 +234,15 @@ class JvmMirrorFxEngine(
             val existing = cacheMap[pairKey]
             if (!forceRefresh && existing != null) {
                 if (!CurrencyEngine.isCacheEntryExpired(existing.fetchedAt, nowSecs)) {
-                    return FxLoadResult.Success(
-                        buildResult(
-                            base = existing.base,
-                            quote = existing.quote,
-                            rate = existing.rate,
-                            amount = amount,
-                            date = existing.date,
-                            fetchedAt = existing.fetchedAt,
-                            status = CacheStatus.CACHED,
-                            warning = null,
-                        )
+                    return buildResultOrOverflow(
+                        base = existing.base,
+                        quote = existing.quote,
+                        rate = existing.rate,
+                        amount = amount,
+                        date = existing.date,
+                        fetchedAt = existing.fetchedAt,
+                        status = CacheStatus.CACHED,
+                        warning = null,
                     )
                 }
             }
@@ -272,11 +279,13 @@ class JvmMirrorFxEngine(
                     date = validDate,
                     fetchedAt = nowSecs,
                 )
+                val prunedToSave: Map<String, CachedEntry>
                 try {
                     synchronized(CACHE_LOCK) {
                         val cacheMap = loadCacheMapLocked()
                         cacheMap[pairKey] = updated
-                        saveCacheMapLocked(cacheMap)
+                        prunedToSave = pruneCacheMap(cacheMap)
+                        saveCacheMapLocked(prunedToSave)
                     }
                 } catch (storageError: IOException) {
                     return FxLoadResult.Error(
@@ -284,33 +293,29 @@ class JvmMirrorFxEngine(
                         "No se pudo guardar la caché local: ${storageError.message}"
                     )
                 }
-                FxLoadResult.Success(
-                    buildResult(
-                        base = updated.base,
-                        quote = updated.quote,
-                        rate = updated.rate,
-                        amount = amount,
-                        date = updated.date,
-                        fetchedAt = updated.fetchedAt,
-                        status = CacheStatus.UPDATED,
-                        warning = null,
-                    )
+                buildResultOrOverflow(
+                    base = updated.base,
+                    quote = updated.quote,
+                    rate = updated.rate,
+                    amount = amount,
+                    date = updated.date,
+                    fetchedAt = updated.fetchedAt,
+                    status = CacheStatus.UPDATED,
+                    warning = null,
                 )
             },
             onFailure = { error ->
                 if (isOfflineOrTransientError(error)) {
                     if (staleCandidate != null) {
-                        FxLoadResult.Success(
-                            buildResult(
-                                base = staleCandidate.base,
-                                quote = staleCandidate.quote,
-                                rate = staleCandidate.rate,
-                                amount = amount,
-                                date = staleCandidate.date,
-                                fetchedAt = staleCandidate.fetchedAt,
-                                status = CacheStatus.OFFLINE_STALE,
-                                warning = error.message,
-                            )
+                        buildResultOrOverflow(
+                            base = staleCandidate.base,
+                            quote = staleCandidate.quote,
+                            rate = staleCandidate.rate,
+                            amount = amount,
+                            date = staleCandidate.date,
+                            fetchedAt = staleCandidate.fetchedAt,
+                            status = CacheStatus.OFFLINE_STALE,
+                            warning = error.message,
                         )
                     } else {
                         FxLoadResult.Error(
@@ -346,6 +351,7 @@ class JvmMirrorFxEngine(
                 normalizedAmount = "0",
                 convertedAmount = "0.00",
                 errorMessage = "Tasa inválida",
+                errorCode = "INVALID_RATE",
             )
         }
         val amount = parseDecimalAmount(amountInput)
@@ -354,9 +360,20 @@ class JvmMirrorFxEngine(
                 normalizedAmount = "0",
                 convertedAmount = "0.00",
                 errorMessage = "Ingresa un monto numérico válido mayor o igual a cero.",
+                errorCode = "INVALID_AMOUNT",
             )
 
-        val converted = amount.multiply(rate)
+        val rawConverted = amount.multiply(rate)
+        if (!isWithinConvertibleRange(rawConverted)) {
+            return RecalculationResult(
+                ok = false,
+                normalizedAmount = "0",
+                convertedAmount = "0.00",
+                errorMessage = "Desbordamiento aritmético al convertir",
+                errorCode = "OVERFLOW",
+            )
+        }
+        val converted = rawConverted
             .setScale(2, RoundingMode.HALF_UP)
             .toPlainString()
 
@@ -378,9 +395,7 @@ class JvmMirrorFxEngine(
                     pairKey = pairKey,
                     base = entry.base,
                     quote = entry.quote,
-                    rate = entry.rate.setScale(6, RoundingMode.HALF_UP)
-                        .stripTrailingZeros()
-                        .toPlainString(),
+                    rate = formatRateDisplay(entry.rate),
                     date = entry.date,
                     fetchedAtSeconds = entry.fetchedAt,
                     ttlRemainingSeconds = remaining,
@@ -390,7 +405,7 @@ class JvmMirrorFxEngine(
             .sortedByDescending { it.fetchedAtSeconds }
     }
 
-    private fun buildResult(
+    private fun buildResultOrOverflow(
         base: String,
         quote: String,
         rate: BigDecimal,
@@ -399,8 +414,12 @@ class JvmMirrorFxEngine(
         fetchedAt: Long,
         status: CacheStatus,
         warning: String?,
-    ): FxConversionResult {
-        val converted = amount.multiply(rate)
+    ): FxLoadResult {
+        val rawConverted = amount.multiply(rate)
+        if (!isWithinConvertibleRange(rawConverted)) {
+            return FxLoadResult.Error("OVERFLOW", "Desbordamiento aritmético al convertir")
+        }
+        val converted = rawConverted
             .setScale(2, RoundingMode.HALF_UP)
             .toPlainString()
         val rawInverse = BigDecimal.ONE
@@ -412,26 +431,23 @@ class JvmMirrorFxEngine(
             rawInverse.setScale(12, RoundingMode.HALF_UP)
         }).stripTrailingZeros().toPlainString()
 
-        val roundedRate6 = rate.setScale(6, RoundingMode.HALF_UP)
-        val cleanRate = (if (roundedRate6.compareTo(BigDecimal.ZERO) != 0 || rate.compareTo(BigDecimal.ZERO) == 0) {
-            roundedRate6
-        } else {
-            rate.setScale(12, RoundingMode.HALF_UP)
-        }).stripTrailingZeros().toPlainString()
+        val cleanRate = formatRateDisplay(rate)
 
-        return FxConversionResult(
-            base = base,
-            quote = quote,
-            rate = cleanRate,
-            rawRate = rate.toPlainString(),
-            inverseRate = inverse,
-            normalizedAmount = amount.stripTrailingZeros().toPlainString(),
-            convertedAmount = converted,
-            referenceDate = date,
-            fetchedAtSeconds = fetchedAt,
-            status = status,
-            engineRuntime = EngineRuntime.JVM_BIGDECIMAL_MIRROR,
-            warning = warning,
+        return FxLoadResult.Success(
+            FxConversionResult(
+                base = base,
+                quote = quote,
+                rate = cleanRate,
+                rawRate = rate.toPlainString(),
+                inverseRate = inverse,
+                normalizedAmount = amount.stripTrailingZeros().toPlainString(),
+                convertedAmount = converted,
+                referenceDate = date,
+                fetchedAtSeconds = fetchedAt,
+                status = status,
+                engineRuntime = EngineRuntime.JVM_BIGDECIMAL_MIRROR,
+                warning = warning,
+            )
         )
     }
 
@@ -473,25 +489,9 @@ class JvmMirrorFxEngine(
         }
         cleanupStaleTempFiles()
 
-        val buffer = Buffer()
-        val writer = JsonWriter.of(buffer)
-        writer.beginObject()
-        for ((key, entry) in map) {
-            writer.name(key)
-            writer.beginObject()
-            writer.name("base").value(entry.base)
-            writer.name("quote").value(entry.quote)
-            writer.name("rate").value(entry.rate.toPlainString())
-            writer.name("date").value(entry.date)
-            writer.name("fetched_at").value(entry.fetchedAt)
-            writer.endObject()
-        }
-        writer.endObject()
-        writer.flush()
-
-        val jsonText = buffer.readUtf8()
+        val (jsonText, finalMap) = serializeWithinByteLimit(map)
         val seq = tempFileSeq.incrementAndGet()
-        val tmpFile = File(cacheDir, "fx_rates_cache.$seq.tmp")
+        val tmpFile = File(cacheDir, "fx_rates_cache.$processTag.$seq.tmp")
         try {
             FileOutputStream(tmpFile).use { fos ->
                 fos.write(jsonText.toByteArray(Charsets.UTF_8))
@@ -509,8 +509,48 @@ class JvmMirrorFxEngine(
         memoryCache[cacheKey] = MemorySnapshot(
             lastModified = cacheFile.lastModified(),
             length = cacheFile.length(),
-            entries = map.toMap(),
+            entries = finalMap,
         )
+    }
+
+    private fun serializeWithinByteLimit(map: Map<String, CachedEntry>): Pair<String, Map<String, CachedEntry>> {
+        val working = pruneCacheMap(map).toMutableMap()
+        while (true) {
+            val serialized = serializeCacheMap(working)
+            if (serialized.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_FILE_BYTES || working.size <= 1) {
+                return serialized to working.toMap()
+            }
+            val oldestKey = working.entries.minByOrNull { it.value.fetchedAt }?.key
+                ?: return serialized to working.toMap()
+            working.remove(oldestKey)
+        }
+    }
+
+    private fun serializeCacheMap(map: Map<String, CachedEntry>): String {
+        val buffer = Buffer()
+        val writer = JsonWriter.of(buffer)
+        writer.beginObject()
+        for ((key, entry) in map) {
+            writer.name(key)
+            writer.beginObject()
+            writer.name("base").value(entry.base)
+            writer.name("quote").value(entry.quote)
+            writer.name("rate").value(entry.rate.toPlainString())
+            writer.name("date").value(entry.date)
+            writer.name("fetched_at").value(entry.fetchedAt)
+            writer.endObject()
+        }
+        writer.endObject()
+        writer.flush()
+        return buffer.readUtf8()
+    }
+
+    private fun pruneCacheMap(map: Map<String, CachedEntry>): Map<String, CachedEntry> {
+        if (map.size <= MAX_CACHE_ENTRIES) return map.toMap()
+        return map.entries
+            .sortedByDescending { it.value.fetchedAt }
+            .take(MAX_CACHE_ENTRIES)
+            .associate { it.key to it.value }
     }
 
     private fun cleanupStaleTempFiles() {
@@ -548,10 +588,30 @@ class JvmMirrorFxEngine(
 
     companion object {
         const val MAX_CACHE_FILE_BYTES: Int = 512 * 1024
+        const val MAX_CACHE_ENTRIES: Int = 250
+        const val MAX_AMOUNT_INPUT_LENGTH: Int = 32
+        private val MAX_CONVERTED_ABS: BigDecimal = BigDecimal("7.9e28")
         private const val STALE_TMP_AGE_MS: Long = 300_000L
         private val CACHE_LOCK = Any()
         private val tempFileSeq = AtomicLong(0L)
+        private val processTag: String = UUID.randomUUID().toString().take(8)
         private val memoryCache = ConcurrentHashMap<String, MemorySnapshot>()
+
+        fun formatRateDisplay(rate: BigDecimal): String {
+            val rounded6 = rate.setScale(6, RoundingMode.HALF_UP)
+            return (if (rounded6.compareTo(BigDecimal.ZERO) != 0 || rate.compareTo(BigDecimal.ZERO) == 0) {
+                rounded6
+            } else {
+                rate.setScale(12, RoundingMode.HALF_UP)
+            }).stripTrailingZeros().toPlainString()
+        }
+
+        fun isWithinConvertibleRange(value: BigDecimal): Boolean {
+            if (value.signum() == 0) return true
+            val orderOfMagnitude = value.precision().toLong() - value.scale().toLong() - 1L
+            if (orderOfMagnitude > 28L) return false
+            return value.abs().compareTo(MAX_CONVERTED_ABS) <= 0
+        }
 
         private fun parseCacheEntriesLenient(content: String): MutableMap<String, CachedEntry> {
             val map = mutableMapOf<String, CachedEntry>()
@@ -569,8 +629,8 @@ class JvmMirrorFxEngine(
                         entryReader.beginObject()
                         while (entryReader.hasNext()) {
                             when (entryReader.nextName()) {
-                                "base" -> base = entryReader.nextString().trim().uppercase()
-                                "quote" -> quote = entryReader.nextString().trim().uppercase()
+                                "base" -> base = entryReader.nextString().trim().uppercase(Locale.ROOT)
+                                "quote" -> quote = entryReader.nextString().trim().uppercase(Locale.ROOT)
                                 "rate" -> rateStr = entryReader.nextString().trim()
                                 "date" -> date = entryReader.nextString()
                                 "fetched_at" -> fetchedAt = entryReader.nextLong()
@@ -596,6 +656,9 @@ class JvmMirrorFxEngine(
                 }
             }
             reader.endObject()
+            require(reader.peek() == JsonReader.Token.END_DOCUMENT) {
+                "Contenido JSON inesperado tras el objeto de caché"
+            }
             return map
         }
 
@@ -632,6 +695,7 @@ class JvmMirrorFxEngine(
         }
 
         fun parseDecimalAmount(raw: String): BigDecimal? {
+            if (raw.length > MAX_AMOUNT_INPUT_LENGTH * 2) return null
             val trimmed = buildString(raw.length) {
                 for (ch in raw.trim()) {
                     if (ch != ' ' && ch != '\u00A0' && ch != '\u202F') {
@@ -640,6 +704,7 @@ class JvmMirrorFxEngine(
                 }
             }
             if (trimmed.isEmpty()) return BigDecimal.ZERO
+            if (trimmed.length > MAX_AMOUNT_INPUT_LENGTH) return null
             if (trimmed.startsWith("-")) return null
 
             val hasDot = '.' in trimmed

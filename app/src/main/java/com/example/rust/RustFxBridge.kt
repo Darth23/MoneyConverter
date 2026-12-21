@@ -52,15 +52,26 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
             normalizedAmount = "0",
             convertedAmount = "0.00",
             errorMessage = "Error procesando respuesta decimal de Rust",
+            errorCode = "JNI_NULL",
         )
 
         return runCatching {
             val obj = JSONObject(rawJson)
+            val ok = obj.optBoolean("ok", false)
+            val errMsg = obj.optString("errorMessage").takeIf { it.isNotBlank() }
+            val explicitCode = obj.optString("errorCode").takeIf { it.isNotBlank() }
+            val derivedCode = explicitCode ?: when {
+                errMsg?.contains("Desbordamiento", ignoreCase = true) == true -> "OVERFLOW"
+                errMsg?.contains("Tasa", ignoreCase = true) == true -> "INVALID_RATE"
+                errMsg != null -> "INVALID_AMOUNT"
+                else -> "RUST_ERROR"
+            }
             RecalculationResult(
-                ok = obj.optBoolean("ok", false),
+                ok = ok,
                 normalizedAmount = obj.optString("normalizedAmount", "0"),
                 convertedAmount = obj.optString("convertedAmount", "0.00"),
-                errorMessage = obj.optString("errorMessage").takeIf { it.isNotBlank() },
+                errorMessage = errMsg,
+                errorCode = if (ok) null else derivedCode,
             )
         }.getOrElse {
             RecalculationResult(
@@ -68,6 +79,7 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
                 normalizedAmount = "0",
                 convertedAmount = "0.00",
                 errorMessage = "Error procesando respuesta decimal de Rust",
+                errorCode = "JNI_PARSE",
             )
         }
     }

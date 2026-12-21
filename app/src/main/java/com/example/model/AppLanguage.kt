@@ -1,5 +1,7 @@
 package com.example.model
 
+import java.util.Locale
+
 enum class AppLanguage(
     val tag: String,
     val nativeName: String,
@@ -14,7 +16,7 @@ enum class AppLanguage(
         val all: List<AppLanguage> = entries
 
         fun fromTag(raw: String?): AppLanguage {
-            val normalized = raw?.trim()?.lowercase()?.take(2)
+            val normalized = raw?.trim()?.lowercase(Locale.ROOT)?.take(2)
             return entries.firstOrNull { it.tag == normalized } ?: ES
         }
     }

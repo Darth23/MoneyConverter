@@ -7,7 +7,15 @@ use crate::error::FxError;
 /// Normaliza entradas con coma o punto decimal (ej. "1250,50", "1.250,50", "1,250.50",
 /// "1.000.000", "1,000,000", "1 250,50", "12.") y las convierte a `rust_decimal::Decimal`
 /// sin pasar jamás por f32/f64.
+const MAX_AMOUNT_INPUT_LEN: usize = 32;
+
 pub fn parse_amount(raw: &str) -> Result<Decimal, FxError> {
+    if raw.len() > MAX_AMOUNT_INPUT_LEN * 2 {
+        return Err(FxError::InvalidAmount(
+            "El monto excede la longitud máxima permitida".to_string(),
+        ));
+    }
+
     let trimmed: String = raw
         .trim()
         .chars()
@@ -16,6 +24,12 @@ pub fn parse_amount(raw: &str) -> Result<Decimal, FxError> {
 
     if trimmed.is_empty() {
         return Ok(Decimal::ZERO);
+    }
+
+    if trimmed.len() > MAX_AMOUNT_INPUT_LEN {
+        return Err(FxError::InvalidAmount(
+            "El monto excede la longitud máxima permitida".to_string(),
+        ));
     }
 
     if trimmed.starts_with('-') {

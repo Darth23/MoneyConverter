@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import com.example.data.FxRepository
 import com.example.model.CacheStatus
 import com.example.model.FxLoadResult
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class FxSyncWorker(
@@ -20,8 +21,11 @@ class FxSyncWorker(
 
     override suspend fun doWork(): Result {
         val repository = FxRepository(applicationContext)
+        if (!repository.isBackgroundSyncEnabled()) {
+            return Result.success()
+        }
         val (base, quote) = repository.getSavedPair()
-        val pairKey = "${base.uppercase()}_${quote.uppercase()}"
+        val pairKey = "${base.uppercase(Locale.ROOT)}_${quote.uppercase(Locale.ROOT)}"
         val existing = repository.getCachedRatesSnapshot().firstOrNull { it.pairKey == pairKey }
         val nearExpiry = existing != null && existing.ttlRemainingSeconds in 1L..EARLY_REFRESH_WINDOW_SECS
 

@@ -46,4 +46,22 @@
     <string name="menu_cache_action">Voir les taux en cache</string>
     <string name="menu_close">Fermer le menu</string>
     <string name="cache_api_label">API : %1$s</string>
+    <string name="picker_title_from">Choisir la devise source</string>
+    <string name="picker_title_to">Choisir la devise cible</string>
+    <string name="picker_search_hint">Rechercher par code ou nom…</string>
+    <string name="picker_empty_results">Aucune devise trouvée.</string>
+    <string name="picker_clear_search">Effacer la recherche</string>
+    <string name="picker_close">Fermer le sélecteur</string>
+    <plurals name="picker_count_label">
+        <item quantity="one">%1$d devise disponible</item>
+        <item quantity="other">%1$d devises disponibles</item>
+    </plurals>
+    <string name="date_not_available">N/D</string>
+    <string name="error_network_generic">Erreur de connexion. Vérifiez votre accès Internet.</string>
+    <string name="error_http_status">Le service de taux a renvoyé une réponse inattendue.</string>
+    <string name="error_parse_response">Impossible de traiter la réponse du service.</string>
+    <string name="error_storage">Impossible d’enregistrer le cache local sur l’appareil.</string>
+    <string name="error_fetch_generic">Impossible d’obtenir le taux de change.</string>
+    <string name="warning_offline_fallback">Connexion impossible pour actualiser ; donnée enregistrée utilisée.</string>
+    <string name="error_amount_overflow">Le résultat dépasse la plage décimale autorisée.</string>
 </resources>

@@ -46,4 +46,22 @@
     <string name="menu_cache_action">Ver tasas en caché</string>
     <string name="menu_close">Cerrar menú</string>
     <string name="cache_api_label">API: %1$s</string>
+    <string name="picker_title_from">Seleccionar moneda origen</string>
+    <string name="picker_title_to">Seleccionar moneda destino</string>
+    <string name="picker_search_hint">Buscar por código o nombre…</string>
+    <string name="picker_empty_results">No se encontraron monedas.</string>
+    <string name="picker_clear_search">Limpiar búsqueda</string>
+    <string name="picker_close">Cerrar selector</string>
+    <plurals name="picker_count_label">
+        <item quantity="one">%1$d moneda disponible</item>
+        <item quantity="other">%1$d monedas disponibles</item>
+    </plurals>
+    <string name="date_not_available">N/D</string>
+    <string name="error_network_generic">Error de conexión. Verifica tu acceso a Internet.</string>
+    <string name="error_http_status">El servicio de tasas devolvió una respuesta inesperada.</string>
+    <string name="error_parse_response">No se pudo procesar la respuesta del servicio.</string>
+    <string name="error_storage">No se pudo guardar la caché local en el dispositivo.</string>
+    <string name="error_fetch_generic">No se pudo obtener la tasa de cambio.</string>
+    <string name="warning_offline_fallback">No se pudo conectar para actualizar; usando dato guardado.</string>
+    <string name="error_amount_overflow">El resultado excede el rango decimal permitido.</string>
 </resources>

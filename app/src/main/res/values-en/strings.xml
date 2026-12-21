@@ -46,4 +46,22 @@
     <string name="menu_cache_action">View cached rates</string>
     <string name="menu_close">Close menu</string>
     <string name="cache_api_label">API: %1$s</string>
+    <string name="picker_title_from">Select source currency</string>
+    <string name="picker_title_to">Select target currency</string>
+    <string name="picker_search_hint">Search by code or name…</string>
+    <string name="picker_empty_results">No currencies found.</string>
+    <string name="picker_clear_search">Clear search</string>
+    <string name="picker_close">Close picker</string>
+    <plurals name="picker_count_label">
+        <item quantity="one">%1$d currency available</item>
+        <item quantity="other">%1$d currencies available</item>
+    </plurals>
+    <string name="date_not_available">N/A</string>
+    <string name="error_network_generic">Connection error. Check your Internet access.</string>
+    <string name="error_http_status">The rate service returned an unexpected response.</string>
+    <string name="error_parse_response">Could not process the service response.</string>
+    <string name="error_storage">Could not save the local cache on device.</string>
+    <string name="error_fetch_generic">Could not fetch the exchange rate.</string>
+    <string name="warning_offline_fallback">Could not connect to refresh; using saved rate.</string>
+    <string name="error_amount_overflow">The result exceeds the allowed decimal range.</string>
 </resources>

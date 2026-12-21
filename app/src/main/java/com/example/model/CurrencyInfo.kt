@@ -1,5 +1,7 @@
 package com.example.model
 
+import java.util.Locale
+
 data class CurrencyInfo(
     val code: String,
     val nameEs: String,
@@ -83,7 +85,7 @@ object SupportedCurrencies {
     private val byCode: Map<String, CurrencyInfo> = all.associateBy { it.code }
 
     fun findByCode(code: String): CurrencyInfo {
-        val upper = code.uppercase()
+        val upper = code.uppercase(Locale.ROOT)
         return byCode[upper] ?: CurrencyInfo(upper, upper, upper, upper, upper, null, "🏳️")
     }
 }

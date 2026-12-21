@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FxRepository
+import com.example.data.JvmMirrorFxEngine
 import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.CachedRateSummary
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 data class FxUiState(
     val baseCurrency: String = "EUR",
@@ -34,6 +36,7 @@ data class FxUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val inputError: String? = null,
+    val inputErrorCode: String? = null,
     val loadError: String? = null,
     val loadErrorCode: String? = null,
     val warningMessage: String? = null,
@@ -80,7 +83,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val calculationRate = currentState.rawRate ?: currentState.appliedRate
         if (calculationRate == null) {
-            _uiState.update { it.copy(amountInput = newInput, inputError = null) }
+            _uiState.update { it.copy(amountInput = newInput, inputError = null, inputErrorCode = null) }
             return
         }
 
@@ -91,6 +94,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                     amountInput = newInput,
                     convertedAmount = recalc.convertedAmount,
                     inputError = null,
+                    inputErrorCode = null,
                 )
             }
         } else {
@@ -99,6 +103,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                     amountInput = newInput,
                     convertedAmount = "—",
                     inputError = recalc.errorMessage,
+                    inputErrorCode = recalc.errorCode,
                 )
             }
         }
@@ -109,17 +114,21 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onBaseCurrencySelected(code: String) {
+        val normalized = code.trim().uppercase(Locale.ROOT)
+        if (!JvmMirrorFxEngine.isValidCurrencyCode(normalized)) return
         val current = _uiState.value
-        if (code == current.baseCurrency) return
-        val newQuote = if (code == current.quoteCurrency) current.baseCurrency else current.quoteCurrency
-        applyPairChange(newBase = code, newQuote = newQuote)
+        if (normalized == current.baseCurrency) return
+        val newQuote = if (normalized == current.quoteCurrency) current.baseCurrency else current.quoteCurrency
+        applyPairChange(newBase = normalized, newQuote = newQuote)
     }
 
     fun onQuoteCurrencySelected(code: String) {
+        val normalized = code.trim().uppercase(Locale.ROOT)
+        if (!JvmMirrorFxEngine.isValidCurrencyCode(normalized)) return
         val current = _uiState.value
-        if (code == current.quoteCurrency) return
-        val newBase = if (code == current.baseCurrency) current.quoteCurrency else current.baseCurrency
-        applyPairChange(newBase = newBase, newQuote = code)
+        if (normalized == current.quoteCurrency) return
+        val newBase = if (normalized == current.baseCurrency) current.quoteCurrency else current.baseCurrency
+        applyPairChange(newBase = newBase, newQuote = normalized)
     }
 
     fun onSwapCurrencies() {
@@ -128,6 +137,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyPairChange(newBase: String, newQuote: String) {
+        lastManualRefreshMs = -MANUAL_REFRESH_DEBOUNCE_MS
         repository.saveActivePair(newBase, newQuote)
         _uiState.update {
             it.copy(
@@ -256,6 +266,7 @@ class FxViewModel(application: Application) : AndroidViewModel(application) {
                             isLoading = false,
                             isRefreshing = false,
                             inputError = if (recalc.ok) null else recalc.errorMessage,
+                            inputErrorCode = if (recalc.ok) null else recalc.errorCode,
                             loadError = null,
                             loadErrorCode = null,
                             warningMessage = data.warning,

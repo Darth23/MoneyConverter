@@ -47,4 +47,5 @@ data class RecalculationResult(
     val normalizedAmount: String,
     val convertedAmount: String,
     val errorMessage: String? = null,
+    val errorCode: String? = null,
 )

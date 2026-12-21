@@ -42,6 +42,7 @@ struct ConversionOnlyResponse {
     ok: bool,
     normalized_amount: String,
     converted_amount: String,
+    error_code: Option<String>,
     error_message: Option<String>,
 }
 
@@ -137,17 +138,33 @@ pub fn execute_convert_only(amount_input: &str, rate_str: &str) -> String {
                 ok: false,
                 normalized_amount: "0".to_string(),
                 converted_amount: "0.00".to_string(),
+                error_code: Some("INVALID_RATE".to_string()),
                 error_message: Some("Tasa inválida".to_string()),
             })
             .unwrap_or_default()
         }
     };
 
-    match parse_amount(amount_input).and_then(|amt| convert_amount(amt, rate).map(|c| (amt, c))) {
-        Ok((amt, converted)) => serde_json::to_string(&ConversionOnlyResponse {
+    let amt = match parse_amount(amount_input) {
+        Ok(v) => v,
+        Err(err) => {
+            return serde_json::to_string(&ConversionOnlyResponse {
+                ok: false,
+                normalized_amount: "0".to_string(),
+                converted_amount: "0.00".to_string(),
+                error_code: Some(err.code().to_string()),
+                error_message: Some(err.to_string()),
+            })
+            .unwrap_or_default()
+        }
+    };
+
+    match convert_amount(amt, rate) {
+        Ok(converted) => serde_json::to_string(&ConversionOnlyResponse {
             ok: true,
             normalized_amount: amt.normalize().to_string(),
             converted_amount: format_money(converted),
+            error_code: None,
             error_message: None,
         })
         .unwrap_or_default(),
@@ -155,6 +172,7 @@ pub fn execute_convert_only(amount_input: &str, rate_str: &str) -> String {
             ok: false,
             normalized_amount: "0".to_string(),
             converted_amount: "0.00".to_string(),
+            error_code: Some("OVERFLOW".to_string()),
             error_message: Some(err.to_string()),
         })
         .unwrap_or_default(),

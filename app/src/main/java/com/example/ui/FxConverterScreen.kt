@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,11 +53,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -64,7 +62,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -97,6 +94,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,7 +107,6 @@ import com.example.data.CurrencyEngine
 import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.CachedRateSummary
-import com.example.model.CurrencyInfo
 import com.example.model.EngineRuntime
 import com.example.model.SupportedCurrencies
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -125,6 +122,7 @@ import com.example.ui.theme.StatusOfflineContainerDark
 import com.example.ui.theme.StatusOfflineContainerLight
 import com.example.ui.theme.StatusOfflineContentDark
 import com.example.ui.theme.StatusOfflineContentLight
+import android.text.format.DateFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -190,8 +188,8 @@ fun FxConverterScreen(
                         .widthIn(max = 600.dp)
                         .fillMaxWidth()
                         .verticalScroll(scrollState)
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     HeaderSection(
                         engineRuntime = state.engineRuntime,
@@ -199,21 +197,23 @@ fun FxConverterScreen(
                         onOpenCacheModal = onOpenCacheModal,
                     )
 
-                    ConversionResultCard(
-                        baseCurrency = state.baseCurrency,
-                        quoteCurrency = state.quoteCurrency,
-                        convertedAmount = state.convertedAmount,
-                        appliedRate = state.appliedRate,
-                        inverseRate = state.inverseRate,
-                        referenceDate = state.referenceDate,
-                        fetchedAtSeconds = state.fetchedAtSeconds,
-                        cacheStatus = state.cacheStatus,
-                        isLoading = state.isLoading,
-                        isRefreshing = state.isRefreshing,
-                        warningMessage = state.warningMessage,
-                        appLanguage = state.appLanguage,
-                        onManualRefresh = onManualRefresh,
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        ConversionResultCard(
+                            baseCurrency = state.baseCurrency,
+                            quoteCurrency = state.quoteCurrency,
+                            convertedAmount = state.convertedAmount,
+                            appliedRate = state.appliedRate,
+                            inverseRate = state.inverseRate,
+                            referenceDate = state.referenceDate,
+                            fetchedAtSeconds = state.fetchedAtSeconds,
+                            cacheStatus = state.cacheStatus,
+                            isLoading = state.isLoading,
+                            isRefreshing = state.isRefreshing,
+                            warningMessage = state.warningMessage,
+                            appLanguage = state.appLanguage,
+                            onManualRefresh = onManualRefresh,
+                        )
+                    }
 
                     LoadErrorBanner(
                         loadError = state.loadError,
@@ -222,25 +222,28 @@ fun FxConverterScreen(
                         onRetry = onManualRefresh,
                     )
 
-                    AmountAndCurrencyCard(
-                        amountInput = state.amountInput,
-                        inputError = state.inputError,
-                        baseCurrency = state.baseCurrency,
-                        quoteCurrency = state.quoteCurrency,
-                        appLanguage = state.appLanguage,
-                        onAmountChange = onAmountChange,
-                        onQuickAmountSelect = onQuickAmountSelect,
-                        onBaseCurrencySelect = onBaseCurrencySelect,
-                        onQuoteCurrencySelect = onQuoteCurrencySelect,
-                        onSwapCurrencies = onSwapCurrencies,
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        AmountAndCurrencyCard(
+                            amountInput = state.amountInput,
+                            inputError = state.inputError,
+                            inputErrorCode = state.inputErrorCode,
+                            baseCurrency = state.baseCurrency,
+                            quoteCurrency = state.quoteCurrency,
+                            appLanguage = state.appLanguage,
+                            onAmountChange = onAmountChange,
+                            onQuickAmountSelect = onQuickAmountSelect,
+                            onBaseCurrencySelect = onBaseCurrencySelect,
+                            onQuoteCurrencySelect = onQuoteCurrencySelect,
+                            onSwapCurrencies = onSwapCurrencies,
+                        )
+                    }
 
-                    RefreshActionButton(
-                        isRefreshing = state.isRefreshing,
-                        onManualRefresh = onManualRefresh,
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        RefreshActionButton(
+                            isRefreshing = state.isRefreshing,
+                            onManualRefresh = onManualRefresh,
+                        )
+                    }
                 }
             }
         }
@@ -284,11 +287,13 @@ private fun DrawerMenuSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -297,11 +302,15 @@ private fun DrawerMenuSheetContent(
                         text = stringResource(R.string.menu_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = stringResource(R.string.subtitle_api_source),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton(
@@ -315,128 +324,140 @@ private fun DrawerMenuSheetContent(
                 }
             }
 
-            EngineBadge(engineRuntime = engineRuntime)
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            Text(
-                text = stringResource(R.string.menu_sync_section),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-
-            OutlinedCard(
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth(),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.label_background_sync),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.desc_background_sync),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = backgroundSyncEnabled,
-                        onCheckedChange = onToggleBackgroundSync,
-                        modifier = Modifier.testTag("background_sync_switch"),
-                    )
-                }
-            }
+                EngineBadge(engineRuntime = engineRuntime)
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Language,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
                 Text(
-                    text = stringResource(R.string.menu_language_section),
+                    text = stringResource(R.string.menu_sync_section),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                AppLanguage.all.forEach { language ->
-                    val isSelected = language == appLanguage
-                    NavigationDrawerItem(
-                        label = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(text = language.flag)
-                                Text(
-                                    text = language.nativeName,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            }
-                        },
-                        selected = isSelected,
-                        onClick = { onLanguageSelect(language) },
-                        badge = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(
-                            unselectedContainerColor = Color.Transparent,
-                        ),
-                        modifier = Modifier.testTag("language_option_${language.tag}"),
+                OutlinedCard(
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("background_sync_switch")
+                            .toggleable(
+                                value = backgroundSyncEnabled,
+                                role = Role.Switch,
+                                onValueChange = onToggleBackgroundSync,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.label_background_sync),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.desc_background_sync),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = backgroundSyncEnabled,
+                            onCheckedChange = null,
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.menu_language_section),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppLanguage.all.forEach { language ->
+                        val isSelected = language == appLanguage
+                        NavigationDrawerItem(
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(text = language.flag)
+                                    Text(
+                                        text = language.nativeName,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            },
+                            selected = isSelected,
+                            onClick = { onLanguageSelect(language) },
+                            badge = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedContainerColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.testTag("language_option_${language.tag}"),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.menu_cache_action)) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                        )
+                    },
+                    selected = false,
+                    onClick = onOpenCacheModal,
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier.testTag("drawer_cache_history_button"),
+                )
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            NavigationDrawerItem(
-                label = { Text(stringResource(R.string.menu_cache_action)) },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                    )
-                },
-                selected = false,
-                onClick = onOpenCacheModal,
-                colors = NavigationDrawerItemDefaults.colors(
-                    unselectedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                ),
-                modifier = Modifier.testTag("drawer_cache_history_button"),
-            )
         }
     }
 }
@@ -448,18 +469,28 @@ private fun LoadErrorBanner(
     isRefreshing: Boolean,
     onRetry: () -> Unit,
 ) {
+    // Mantener el último mensaje no nulo durante la animación de salida evita que desaparezca en el primer frame.
+    val lastErrorState = remember { mutableStateOf<Pair<String, String?>?>(null) }
+    if (loadError != null) {
+        lastErrorState.value = loadError to loadErrorCode
+    }
     AnimatedVisibility(visible = loadError != null) {
-        loadError?.let { errorMsg ->
-            val displayMessage = if (loadErrorCode == "NO_OFFLINE_CACHE") {
-                stringResource(R.string.error_no_cache_offline)
-            } else {
-                errorMsg
+        lastErrorState.value?.let { (errorMsg, errorCode) ->
+            val displayMessage = when (errorCode) {
+                "NO_OFFLINE_CACHE" -> stringResource(R.string.error_no_cache_offline)
+                "NETWORK_ERROR" -> stringResource(R.string.error_network_generic)
+                "HTTP_STATUS" -> stringResource(R.string.error_http_status)
+                "PARSE_ERROR" -> stringResource(R.string.error_parse_response)
+                "STORAGE_ERROR" -> stringResource(R.string.error_storage)
+                "FETCH_ERROR" -> stringResource(R.string.error_fetch_generic)
+                else -> errorMsg.ifBlank { stringResource(R.string.error_fetch_generic) }
             }
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .testTag("error_banner"),
             ) {
                 Row(
@@ -502,6 +533,7 @@ private fun LoadErrorBanner(
 private fun AmountAndCurrencyCard(
     amountInput: String,
     inputError: String?,
+    inputErrorCode: String?,
     baseCurrency: String,
     quoteCurrency: String,
     appLanguage: AppLanguage,
@@ -528,8 +560,8 @@ private fun AmountAndCurrencyCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             OutlinedTextField(
                 value = amountInput,
@@ -570,10 +602,10 @@ private fun AmountAndCurrencyCard(
                 },
                 isError = inputError != null,
                 supportingText = {
-                    val msg = if (inputError != null) {
-                        stringResource(R.string.error_invalid_amount)
-                    } else {
-                        stringResource(R.string.supporting_amount_input)
+                    val msg = when {
+                        inputError == null -> stringResource(R.string.supporting_amount_input)
+                        inputErrorCode == "OVERFLOW" -> stringResource(R.string.error_amount_overflow)
+                        else -> stringResource(R.string.error_invalid_amount)
                     }
                     Text(msg)
                 },
@@ -587,7 +619,7 @@ private fun AmountAndCurrencyCard(
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 QUICK_AMOUNTS.forEach { preset ->
                     FilterChip(
@@ -606,8 +638,9 @@ private fun AmountAndCurrencyCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            CurrencyDropdownField(
+            CurrencySelectorField(
                 label = stringResource(R.string.label_from_currency),
+                pickerTitle = stringResource(R.string.picker_title_from),
                 selectedCode = baseCurrency,
                 currencies = SupportedCurrencies.all,
                 appLanguage = appLanguage,
@@ -615,10 +648,15 @@ private fun AmountAndCurrencyCard(
                 testTagPrefix = "base_currency",
             )
 
-            Box(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
                 FilledTonalIconButton(
                     onClick = {
                         swapRotationTarget += 180f
@@ -634,10 +672,15 @@ private fun AmountAndCurrencyCard(
                         modifier = Modifier.rotate(swapRotation),
                     )
                 }
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
             }
 
-            CurrencyDropdownField(
+            CurrencySelectorField(
                 label = stringResource(R.string.label_to_currency),
+                pickerTitle = stringResource(R.string.picker_title_to),
                 selectedCode = quoteCurrency,
                 currencies = SupportedCurrencies.all,
                 appLanguage = appLanguage,
@@ -660,7 +703,7 @@ private fun RefreshActionButton(
         contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(50.dp)
             .testTag("manual_refresh_button"),
     ) {
         if (isRefreshing) {
@@ -688,9 +731,11 @@ private fun HeaderSection(
     onOpenMenu: () -> Unit,
     onOpenCacheModal: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -709,6 +754,8 @@ private fun HeaderSection(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(R.string.subtitle_api_source),
@@ -730,7 +777,9 @@ private fun HeaderSection(
             }
         }
 
-        EngineBadge(engineRuntime = engineRuntime)
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            EngineBadge(engineRuntime = engineRuntime)
+        }
     }
 }
 
@@ -746,7 +795,7 @@ private fun EngineBadge(engineRuntime: EngineRuntime) {
             .testTag("engine_runtime_chip"),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1015,18 +1064,21 @@ private fun ConversionResultCard(
         Column(
             modifier = Modifier
                 .background(cardBrush)
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.label_converted_result),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
 
                 StatusBadge(status = cacheStatus, isLoading = isLoading)
@@ -1085,7 +1137,7 @@ private fun ConversionResultCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 MetricRow(
                     label = stringResource(R.string.label_applied_rate),
                     value = appliedRate?.let {
@@ -1127,13 +1179,16 @@ private fun ConversionResultCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.offline_banner_message, referenceDate ?: "N/D"),
+                            text = stringResource(
+                                R.string.offline_banner_message,
+                                referenceDate ?: stringResource(R.string.date_not_available),
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        warningMessage?.let { warning ->
+                        if (warningMessage != null) {
                             Text(
-                                text = warning,
+                                text = stringResource(R.string.warning_offline_fallback),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
@@ -1155,18 +1210,23 @@ private fun MetricRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag(testTag),
         )
     }
@@ -1238,78 +1298,6 @@ private fun StatusBadge(status: CacheStatus?, isLoading: Boolean) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CurrencyDropdownField(
-    label: String,
-    selectedCode: String,
-    currencies: List<CurrencyInfo>,
-    appLanguage: AppLanguage,
-    onCurrencySelected: (String) -> Unit,
-    testTagPrefix: String,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedInfo = remember(selectedCode) { SupportedCurrencies.findByCode(selectedCode) }
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = !expanded },
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        OutlinedTextField(
-            value = "${selectedInfo.flag}  ${selectedInfo.code} — ${selectedInfo.displayName(appLanguage)}",
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                .testTag("${testTagPrefix}_dropdown"),
-        )
-
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 360.dp),
-        ) {
-            currencies.forEach { currency ->
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(text = currency.flag)
-                            Text(
-                                text = currency.code,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = currency.displayName(appLanguage),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onCurrencySelected(currency.code)
-                    },
-                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                    modifier = Modifier.testTag("${testTagPrefix}_option_${currency.code}"),
-                )
-            }
-        }
-    }
-}
-
 private data class Quad(
     val label: String,
     val icon: ImageVector,
@@ -1327,7 +1315,9 @@ private fun formatTimestamp(epochSeconds: Long, language: AppLanguage): String {
     val formatter = if (cached != null && cached.first == currentLocale) {
         cached.second
     } else {
-        SimpleDateFormat("dd/MM HH:mm", currentLocale).also {
+        val pattern = DateFormat.getBestDateTimePattern(currentLocale, "ddMMHHmm")
+            .ifBlank { "dd/MM HH:mm" }
+        SimpleDateFormat(pattern, currentLocale).also {
             timestampFormatter.set(currentLocale to it)
         }
     }

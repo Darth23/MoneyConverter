@@ -11,6 +11,7 @@ import com.example.model.AppLanguage
 import com.example.model.CacheStatus
 import com.example.model.FxLoadResult
 import com.example.model.SupportedCurrencies
+import com.example.ui.filterCurrencies
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -419,9 +421,21 @@ class FxEngineTest {
         assertEquals("0.00", engine.convertWithRate(".", "1.05").convertedAmount)
         assertEquals("0.00", engine.convertWithRate(",", "1.05").convertedAmount)
         assertEquals("0.00", engine.convertWithRate("", "1.05").convertedAmount)
-        assertFalse(engine.convertWithRate("10", "0").ok)
-        assertFalse(engine.convertWithRate("10", "-1.5").ok)
-        assertFalse(engine.convertWithRate("10", "1e+999999").ok)
+        val zeroRate = engine.convertWithRate("10", "0")
+        assertFalse(zeroRate.ok)
+        assertEquals("INVALID_RATE", zeroRate.errorCode)
+
+        val negativeRate = engine.convertWithRate("10", "-1.5")
+        assertFalse(negativeRate.ok)
+        assertEquals("INVALID_RATE", negativeRate.errorCode)
+
+        val extremeRate = engine.convertWithRate("10", "1e+999999")
+        assertFalse(extremeRate.ok)
+        assertEquals("INVALID_RATE", extremeRate.errorCode)
+
+        val invalidAmount = engine.convertWithRate("12abc", "1.05")
+        assertFalse(invalidAmount.ok)
+        assertEquals("INVALID_AMOUNT", invalidAmount.errorCode)
         tempDir.deleteRecursively()
     }
 
@@ -464,5 +478,141 @@ class FxEngineTest {
         assertEquals(AppLanguage.ES, AppLanguage.fromTag("es"))
         assertEquals(AppLanguage.ES, AppLanguage.fromTag(null))
         assertEquals(AppLanguage.ES, AppLanguage.fromTag("xx"))
+    }
+
+    @Test
+    fun rejectsTrailingGarbageAfterFrankfurterJsonObject() {
+        val payload = """{"date":"2026-12-15","base":"EUR","quote":"USD","rate":1.05} {"extra":true}"""
+        val res = runCatching { OkHttpFrankfurterV2Fetcher.parseFrankfurterV2Json(payload) }
+        assertTrue("Expected failure on trailing JSON token", res.isFailure)
+    }
+
+    @Test
+    fun prunesCacheToMaxEntriesKeepingMostRecentAndKeepsTinyRatePrecision() {
+        val tempDir = Files.createTempDirectory("fx_prune_test").toFile()
+        val quotes = SupportedCurrencies.all.map { it.code }.filter { it != "EUR" }
+        val fetcher = FrankfurterFetcher { base, quote ->
+            Result.success(
+                RawRateResponse(
+                    date = "2026-12-15",
+                    base = base,
+                    quote = quote,
+                    rate = BigDecimal("0.0000004"),
+                )
+            )
+        }
+        val engine = JvmMirrorFxEngine(tempDir, fetcher)
+        val tiny = engine.getRateAndConvert("EUR", "USD", "10", forceRefresh = true, nowSecs = 1_000L)
+        assertTrue(tiny is FxLoadResult.Success)
+        assertEquals("0.0000004", engine.listCachedRates(nowSecs = 1_000L).first().rate)
+
+        // Llenar más allá de MAX_CACHE_ENTRIES con timestamps crecientes usando un archivo pre-poblado
+        val cacheEntriesJson = (0 until JvmMirrorFxEngine.MAX_CACHE_ENTRIES + 5).joinToString(",") { idx ->
+            val b = "${'A' + (idx / 26)}${'A' + (idx % 26)}X"
+            val q = "ZZZ"
+            """"${b}_${q}":{"base":"$b","quote":"$q","rate":"1.05","date":"2026-12-15","fetched_at":${1000 + idx}}"""
+        }
+        File(tempDir, "fx_rates_cache.json").writeText("{$cacheEntriesJson}")
+        val save = engine.getRateAndConvert("EUR", quotes.first(), "1", forceRefresh = true, nowSecs = 9_999L)
+        assertTrue(save is FxLoadResult.Success)
+
+        val entries = engine.listCachedRates(nowSecs = 9_999L)
+        assertEquals(JvmMirrorFxEngine.MAX_CACHE_ENTRIES, entries.size)
+        assertEquals("EUR_${quotes.first()}", entries.first().pairKey)
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun rejectsExcessivelyLongAmountAndOverflowMatchingRustDecimalRange() {
+        val tempDir = Files.createTempDirectory("fx_overflow_test").toFile()
+        val engine = JvmMirrorFxEngine(tempDir)
+        assertNull(JvmMirrorFxEngine.parseDecimalAmount("9".repeat(JvmMirrorFxEngine.MAX_AMOUNT_INPUT_LENGTH + 1)))
+        val overflow = engine.convertWithRate("999999999999999999", "1000000000000")
+        assertFalse(overflow.ok)
+        assertEquals("OVERFLOW", overflow.errorCode)
+        assertNotNull(overflow.errorMessage)
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun filtersAllFiftyCurrenciesAccentInsensitivelyByCodeOrLocalizedName() {
+        val all = SupportedCurrencies.all
+        assertEquals(all.size, filterCurrencies(all, "", AppLanguage.ES).size)
+        assertTrue(filterCurrencies(all, "vnd", AppLanguage.EN).any { it.code == "VND" })
+        assertTrue(filterCurrencies(all, "dolar", AppLanguage.ES).any { it.code == "USD" })
+        assertTrue(filterCurrencies(all, "égypt", AppLanguage.FR).any { it.code == "EGP" })
+        assertTrue(filterCurrencies(all, "turca", AppLanguage.PT).any { it.code == "TRY" })
+        assertTrue(filterCurrencies(all, "zzzzz", AppLanguage.ES).isEmpty())
+    }
+
+    @Test
+    fun filtersCurrenciesConsistentlyUnderTurkishDefaultLocale() {
+        val previous = Locale.getDefault()
+        val tempDir = Files.createTempDirectory("fx_tr_locale_test").toFile()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val all = SupportedCurrencies.all
+            assertTrue(filterCurrencies(all, "ILS", AppLanguage.EN).any { it.code == "ILS" })
+            assertTrue(filterCurrencies(all, "inr", AppLanguage.EN).any { it.code == "INR" })
+            assertTrue(filterCurrencies(all, "idr", AppLanguage.EN).any { it.code == "IDR" })
+            assertTrue(filterCurrencies(all, "TRY", AppLanguage.ES).any { it.code == "TRY" })
+
+            assertEquals("ILS", SupportedCurrencies.findByCode("ils").code)
+            assertEquals("🇮🇱", SupportedCurrencies.findByCode("ils").flag)
+            assertEquals(AppLanguage.ES, AppLanguage.fromTag("ES"))
+            assertEquals(AppLanguage.ES, AppLanguage.fromTag("IN"))
+
+            val fetcher = FrankfurterFetcher { base, quote ->
+                Result.success(
+                    RawRateResponse(
+                        date = "2026-12-15",
+                        base = base,
+                        quote = quote,
+                        rate = BigDecimal("22.5"),
+                    )
+                )
+            }
+            val engine = JvmMirrorFxEngine(tempDir, fetcher)
+            val res = engine.getRateAndConvert("ils", "inr", "10", forceRefresh = true, nowSecs = 1_000L)
+            assertTrue(res is FxLoadResult.Success)
+            res as FxLoadResult.Success
+            assertEquals("ILS", res.data.base)
+            assertEquals("INR", res.data.quote)
+        } finally {
+            Locale.setDefault(previous)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun returnsOverflowErrorInGetRateAndConvertAndRejectsTrailingGarbageInCache() {
+        val tempDir = Files.createTempDirectory("fx_overflow_and_trailing_test").toFile()
+        val fetcher = FrankfurterFetcher { base, quote ->
+            Result.success(
+                RawRateResponse(
+                    date = "2026-12-15",
+                    base = base,
+                    quote = quote,
+                    rate = BigDecimal("1000000000000"),
+                )
+            )
+        }
+        val engine = JvmMirrorFxEngine(tempDir, fetcher)
+        val overflow = engine.getRateAndConvert(
+            base = "EUR",
+            quote = "USD",
+            amountInput = "999999999999999999",
+            forceRefresh = true,
+            nowSecs = 1_000L,
+        )
+        assertTrue(overflow is FxLoadResult.Error)
+        assertEquals("OVERFLOW", (overflow as FxLoadResult.Error).code)
+
+        File(tempDir, "fx_rates_cache.json").writeText(
+            """{"EUR_USD":{"base":"EUR","quote":"USD","rate":"1.05","date":"2026-12-15","fetched_at":1000}} {"extra":1}"""
+        )
+        val reader = JvmMirrorFxEngine(tempDir)
+        assertTrue(reader.listCachedRates(nowSecs = 1_100L).isEmpty())
+        tempDir.deleteRecursively()
     }
 }

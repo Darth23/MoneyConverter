@@ -75,6 +75,16 @@ impl FrankfurterClient {
             Err(ureq::Error::Transport(err)) => return Err(FxError::Network(err.to_string())),
         };
 
+        if let Some(len_hdr) = response.header("Content-Length") {
+            if let Ok(declared_len) = len_hdr.trim().parse::<u64>() {
+                if declared_len > MAX_RESPONSE_BYTES {
+                    return Err(FxError::Parse(format!(
+                        "Respuesta HTTP excede el límite de {MAX_RESPONSE_BYTES} bytes"
+                    )));
+                }
+            }
+        }
+
         let mut buf = Vec::new();
         response
             .into_reader()

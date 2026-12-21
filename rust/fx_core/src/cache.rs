@@ -18,6 +18,7 @@ pub const CACHE_TTL_SECONDS: u64 = 3600;
 const CLOCK_SKEW_TOLERANCE_SECS: u64 = 60;
 const CACHE_FILENAME: &str = "fx_rates_cache.json";
 const MAX_CACHE_FILE_BYTES: u64 = 512 * 1024;
+const MAX_CACHE_ENTRIES: usize = 250;
 const STALE_TMP_AGE_SECS: u64 = 300;
 
 static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -203,8 +204,32 @@ fn write_cache_map_locked(
     }
     cleanup_stale_tmp_files(cache_path);
 
-    let serialized = serde_json::to_string(map)
-        .map_err(|e| FxError::Parse(format!("Error serializando caché: {e}")))?;
+    let mut pruned: HashMap<String, CachedRateEntry> = if map.len() > MAX_CACHE_ENTRIES {
+        let mut pairs: Vec<(String, CachedRateEntry)> =
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        pairs.sort_by(|a, b| b.1.fetched_at.cmp(&a.1.fetched_at));
+        pairs.truncate(MAX_CACHE_ENTRIES);
+        pairs.into_iter().collect()
+    } else {
+        map.clone()
+    };
+
+    let serialized = loop {
+        let candidate = serde_json::to_string(&pruned)
+            .map_err(|e| FxError::Parse(format!("Error serializando caché: {e}")))?;
+        if (candidate.len() as u64) <= MAX_CACHE_FILE_BYTES || pruned.len() <= 1 {
+            break candidate;
+        }
+        let oldest = pruned
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched_at)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest {
+            pruned.remove(&key);
+        } else {
+            break candidate;
+        }
+    };
 
     let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!("{CACHE_FILENAME}.{}.{seq}.tmp", std::process::id());
@@ -236,7 +261,7 @@ fn write_cache_map_locked(
         MemoryCacheSnapshot {
             modified,
             len,
-            entries: map.clone(),
+            entries: pruned,
         },
     );
 
