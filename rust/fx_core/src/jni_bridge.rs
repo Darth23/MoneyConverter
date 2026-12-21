@@ -161,6 +161,9 @@ pub fn execute_convert_only(amount_input: &str, rate_str: &str) -> String {
     }
 }
 
+// Símbolo JNI exportado: el `#[no_mangle]` es imprescindible para que la JVM lo localice
+// por nombre. Es el único punto del crate donde se permite (explícitamente) el lint unsafe.
+#[allow(unsafe_code)]
 #[no_mangle]
 pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeGetRateAndConvert<'local>(
     mut env: JNIEnv<'local>,
@@ -195,6 +198,7 @@ pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeGetRateAndConver
     to_jstring(&mut env, &json)
 }
 
+#[allow(unsafe_code)]
 #[no_mangle]
 pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeConvertWithRate<'local>(
     mut env: JNIEnv<'local>,
@@ -215,6 +219,7 @@ pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeConvertWithRate<
     to_jstring(&mut env, &json)
 }
 
+#[allow(unsafe_code)]
 #[no_mangle]
 pub extern "system" fn Java_com_example_rust_RustFxBridge_nativeListCachedRates<'local>(
     mut env: JNIEnv<'local>,
