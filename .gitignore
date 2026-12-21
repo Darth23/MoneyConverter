@@ -1,7 +1,16 @@
+# --- Compilación / artifacts ---
+build/
+.gradle/
+.kotlin/
+/captures
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.hprof
+
+# --- IDE / sistema ---
 *.iml
-.gradle
-.kotlin
-/local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -9,11 +18,16 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+.android-preview/
+
+# --- Configuración local / secretos ---
+# Nunca commitear keystores de firma ni claves.
 local.properties
 .env
-debug.keystore
-.android-preview/
+*.keystore
+*.jks
+*.p12
+
+# --- Rust (artifacts de cargo y .so generados por build-android.sh) ---
+rust/fx_core/target/
+app/src/main/jniLibs/
