@@ -42,6 +42,7 @@ impl FrankfurterClient {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(12))
+            .timeout(Duration::from_secs(20))
             .redirects(0)
             .user_agent("DivisaFX-Android-RustCore/1.0")
             .build();

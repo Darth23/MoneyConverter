@@ -58,8 +58,8 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
         return runCatching {
             val obj = JSONObject(rawJson)
             val ok = obj.optBoolean("ok", false)
-            val errMsg = obj.optString("errorMessage").takeIf { it.isNotBlank() }
-            val explicitCode = obj.optString("errorCode").takeIf { it.isNotBlank() }
+            val errMsg = obj.optNonBlankString("errorMessage")
+            val explicitCode = obj.optNonBlankString("errorCode")
             val derivedCode = explicitCode ?: when {
                 errMsg?.contains("Desbordamiento", ignoreCase = true) == true -> "OVERFLOW"
                 errMsg?.contains("Tasa", ignoreCase = true) == true -> "INVALID_RATE"
@@ -115,8 +115,8 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
         val obj = JSONObject(rawJson)
         if (!obj.optBoolean("ok", false)) {
             return@runCatching FxLoadResult.Error(
-                code = obj.optString("errorCode", "RUST_ERROR"),
-                message = obj.optString("errorMessage", "Error desconocido en núcleo Rust"),
+                code = obj.optNonBlankString("errorCode") ?: "RUST_ERROR",
+                message = obj.optNonBlankString("errorMessage") ?: "Error desconocido en núcleo Rust",
             )
         }
 
@@ -127,7 +127,7 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
         }
 
         val formattedRate = obj.getString("rate")
-        val rawRate = obj.optString("rawRate").ifBlank { formattedRate }
+        val rawRate = obj.optNonBlankString("rawRate") ?: formattedRate
 
         FxLoadResult.Success(
             FxConversionResult(
@@ -142,12 +142,15 @@ class RustFxBridge(cacheDir: File) : CurrencyEngine {
                 fetchedAtSeconds = obj.getLong("fetchedAt"),
                 status = status,
                 engineRuntime = EngineRuntime.RUST_JNI,
-                warning = obj.optString("warning").takeIf { it.isNotBlank() },
+                warning = obj.optNonBlankString("warning"),
             )
         )
     }.getOrElse { err ->
         FxLoadResult.Error("JNI_PARSE", err.message ?: "Error al decodificar JSON de Rust")
     }
+
+    private fun JSONObject.optNonBlankString(key: String): String? =
+        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 
     companion object {
         val isNativeLibraryLoaded: Boolean = try {

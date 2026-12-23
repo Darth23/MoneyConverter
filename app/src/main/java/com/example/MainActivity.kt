@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,6 +60,7 @@ private fun createLocalizedContext(base: Context, language: AppLanguage): Contex
     val locale = Locale.forLanguageTag(language.tag)
     val config = Configuration(base.resources.configuration).apply {
         setLocale(locale)
+        setLocales(LocaleList(locale))
     }
     return base.createConfigurationContext(config)
 }

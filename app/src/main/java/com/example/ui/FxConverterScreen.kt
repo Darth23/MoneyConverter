@@ -81,7 +81,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -462,6 +461,8 @@ private fun DrawerMenuSheetContent(
     }
 }
 
+private class LastErrorHolder(var value: Pair<String, String?>? = null)
+
 @Composable
 private fun LoadErrorBanner(
     loadError: String?,
@@ -469,13 +470,13 @@ private fun LoadErrorBanner(
     isRefreshing: Boolean,
     onRetry: () -> Unit,
 ) {
-    // Mantener el último mensaje no nulo durante la animación de salida evita que desaparezca en el primer frame.
-    val lastErrorState = remember { mutableStateOf<Pair<String, String?>?>(null) }
+    // Mantener el último mensaje no nulo en un contenedor no observable evita mutar MutableState en composición.
+    val lastError = remember { LastErrorHolder() }
     if (loadError != null) {
-        lastErrorState.value = loadError to loadErrorCode
+        lastError.value = loadError to loadErrorCode
     }
     AnimatedVisibility(visible = loadError != null) {
-        lastErrorState.value?.let { (errorMsg, errorCode) ->
+        lastError.value?.let { (errorMsg, errorCode) ->
             val displayMessage = when (errorCode) {
                 "NO_OFFLINE_CACHE" -> stringResource(R.string.error_no_cache_offline)
                 "NETWORK_ERROR" -> stringResource(R.string.error_network_generic)

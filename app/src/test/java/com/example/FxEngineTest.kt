@@ -444,6 +444,7 @@ class FxEngineTest {
         val client = OkHttpFrankfurterV2Fetcher.sharedHttpClient
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
+        assertEquals(20_000, client.callTimeoutMillis)
     }
 
     @Test
